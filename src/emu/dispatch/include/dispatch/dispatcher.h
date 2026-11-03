@@ -188,6 +188,10 @@ namespace eka2l1::dispatch {
     struct dsp_epoc_player : public dsp_medium {
     public:
         std::shared_ptr<epoc::rw_des_stream> custom_stream_;
+
+        // The supplied sound converted to a format a host player reads, when it has none
+        std::unique_ptr<common::rw_stream> converted_stream_;
+
         std::unique_ptr<drivers::player> impl_;
 
         // Empty when the source is the custom stream. The ID changes each time a source is opened.
