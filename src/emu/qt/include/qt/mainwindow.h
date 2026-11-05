@@ -182,6 +182,7 @@ private slots:
     void on_pause_toggled(bool checked);
     void on_load_state_triggered();
     void on_load_latest_state_triggered();
+    void on_fast_forward_toggled(bool checked);
     void on_package_uninstalled();
     void on_refresh_app_list_requested();
 
@@ -243,6 +244,7 @@ public:
     void control_changed(eka2l1::control::native_change change);
     void control_pause(bool paused);
     void control_run_blocking(const std::function<void()> &work);
+    void control_speed(double speed);
     void setup_and_switch_to_game_mode();
     void draw_enabled_overlay(eka2l1::drivers::graphics_driver *driver,
         eka2l1::drivers::graphics_command_builder &builder, const float scale_factor_x,
