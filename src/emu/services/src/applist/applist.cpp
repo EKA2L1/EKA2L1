@@ -1629,6 +1629,13 @@ namespace eka2l1 {
                 }
             }
             pr->logon([app_exit_callback, app_directory, this](kernel::process *pr) {
+                // Write down why the app went away before the frontend reacts. The Android
+                // frontend kills the whole host process from this callback, so trace lines still
+                // sitting in the spdlog buffer never reach the log file and the exit reason is
+                // lost; debug level forces the flush.
+                LOG_DEBUG(SERVICE_APPLIST, "Emulated app process {} exited with type {}, category {}, reason 0x{:X}",
+                    pr->name(), static_cast<int>(pr->get_exit_type()), common::ucs2_to_utf8(pr->get_exit_category()), pr->get_exit_reason());
+
                 auto child_processes = pr->get_child_processes();
 
                 // Handle case where a subsequence UI process is spawned

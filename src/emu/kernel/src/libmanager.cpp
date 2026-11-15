@@ -44,6 +44,8 @@
 #include <kernel/kernel.h>
 
 #include <algorithm>
+#include <mutex>
+#include <set>
 #include <cctype>
 #include <cstdio>
 #include <string_view>
@@ -652,6 +654,8 @@ namespace eka2l1::hle {
                 if (patch_seg) {
                     patch_seg->attach(nullptr, true);
                     patch_seg->unmark();
+                    LOG_TRACE(KERNEL, "Patch DLL {} loaded, code base 0x{:X}, code size 0x{:X}", patch_image_paths[i],
+                        code_chunk->base(nullptr).ptr_address(), e32img->header.code_size);
                 }
             }
 
@@ -1363,6 +1367,32 @@ namespace eka2l1::hle {
         }
     }
 
+    std::string lib_manager::describe_code_address(const address addr, kernel::process *pr) {
+        if (!pr) {
+            pr = kern_->crr_process();
+        }
+
+        if (!pr) {
+            return "unknown module";
+        }
+
+        for (const auto &seg_obj : kern_->get_codeseg_list()) {
+            codeseg_ptr seg = reinterpret_cast<codeseg_ptr>(seg_obj.get());
+            const address run_addr = seg->get_code_run_addr(pr);
+
+            if ((run_addr == 0) || (addr < run_addr)) {
+                continue;
+            }
+
+            const std::uint32_t offset = static_cast<std::uint32_t>(addr - run_addr);
+            if (offset < seg->get_code_size()) {
+                return fmt::format("{}+0x{:X}", common::ucs2_to_utf8(seg->get_full_path()), offset);
+            }
+        }
+
+        return "unknown module";
+    }
+
     bool lib_manager::call_svc(sid svcnum) {
         // Lock the kernel so SVC call can operate in safety
         kern_->lock();
@@ -1378,13 +1408,40 @@ namespace eka2l1::hle {
         auto res = svc_funcs_.find(svcnum);
 
         if (res == svc_funcs_.end()) {
-            LOG_ERROR(KERNEL, "Unimplement system call: 0x{:X}!", svcnum);
+            // The CPU backends have already advanced the PC, so this is the instruction that
+            // follows the SVC. Landing back in the caller is close enough to name the module;
+            // the exact SVC address would need the Thumb/ARM offset too.
+            const address caller = kern_->get_cpu()->get_pc();
+            const std::string caller_module = describe_code_address(caller);
+
+            LOG_ERROR(KERNEL, "Unimplement system call: 0x{:X}! (pc=0x{:X}, {})", svcnum, caller, caller_module);
+
+            // Answer with KErrNone instead of leaving the guest to interpret whatever sits in
+            // r0. Callers that check the result with User::LeaveIfError otherwise abort the
+            // whole application on an unknown call, which is exactly how a missing fast
+            // executive call turns into a silent app exit.
+            kern_->get_cpu()->set_reg(0, 0);
 
             kern_->unlock();
             return false;
         }
 
         epoc_import_func func = res->second;
+
+        // Fast executive calls (0x800000+) are issued through ROM stubs whose number is only
+        // known statically from the ROM table. Log each one once with the calling pc so a real
+        // stub->number map can be derived from a live run instead of guessed.
+        if ((svcnum >= 0x800000) && (svcnum < 0x801000)) {
+            static std::mutex fast_exec_log_mutex;
+            static std::set<sid> fast_exec_logged;
+
+            const std::lock_guard<std::mutex> guard(fast_exec_log_mutex);
+            if (fast_exec_logged.insert(svcnum).second) {
+                const address caller = kern_->get_cpu()->get_pc();
+                LOG_WARN(KERNEL, "Fast exec 0x{:X} first called from pc=0x{:X} ({})", svcnum, caller,
+                    describe_code_address(caller));
+            }
+        }
 
         if (kern_->get_config()->log_svc) {
             LOG_TRACE(KERNEL, "Calling SVC 0x{:x} {}", svcnum, func.name);

@@ -350,6 +350,7 @@ namespace eka2l1 {
         std::unique_ptr<std::locale> locale_;
         chunk_ptr global_data_chunk_;
         chunk_ptr static_data_chunk_;
+        chunk_ptr hardcoded_shared_chunk_{ nullptr };
         std::size_t static_data_chunk_cursor_;
 
         common::identity_container<ipc_send_callback> ipc_send_callbacks_;

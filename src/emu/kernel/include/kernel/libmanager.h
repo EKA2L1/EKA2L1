@@ -184,6 +184,20 @@ namespace eka2l1 {
             bool call_svc(sid svcnum);
 
             /**
+             * \brief Describe a guest code address as "<module path>+<offset>".
+             *
+             * Used by diagnostics that need to name the code behind an address, such as an
+             * unimplemented system call or a guest access violation.
+             *
+             * \param addr  Address inside a loaded code segment.
+             * \param pr    Process whose address space the address belongs to. When left null,
+             *              the current thread's process is used.
+             *
+             * \returns The description, or "unknown module" if no code segment covers it.
+             */
+            std::string describe_code_address(const address addr, kernel::process *pr = nullptr);
+
+            /**
              * \brief Load a codeseg/library/exe from name
              *
              * If the manager detects we are loading a library and a HLE module is available,

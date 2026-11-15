@@ -780,6 +780,10 @@ namespace eka2l1::epoc {
     void window_server_client::get_event(service::ipc_context &ctx, ws_cmd &cmd) {
         auto evt = events.get_event();
 
+        if ((evt.type == epoc::event_code::focus_lost) || (evt.type == epoc::event_code::focus_gained)) {
+            LOG_TRACE(SERVICE_WINDOW, "Focus event delivered: type={} handle=0x{:X}", static_cast<int>(evt.type), evt.handle);
+        }
+
         // Allow the context to shrink if needed, since the struct certainly got larger as Symbian
         // grows. S^3 has advance pointer struct which along takes 56 bytes buffer.
         ctx.write_data_to_descriptor_argument<epoc::event>(reply_slot, evt, nullptr, true);

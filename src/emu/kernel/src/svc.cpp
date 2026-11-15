@@ -183,6 +183,8 @@ namespace eka2l1::epoc {
 
     BRIDGE_FUNC(eka2l1::ptr<void>, trap_handler) {
         kernel::thread_local_data *local_data = current_local_data(kern);
+        LOG_DEBUG(KERNEL, "Exec::TrapHandler: thread {} of {} returns 0x{:X}", kern->crr_thread()->name(),
+            kern->crr_process()->name(), local_data->trap_handler.ptr_address());
         return local_data->trap_handler;
     }
 
@@ -191,6 +193,8 @@ namespace eka2l1::epoc {
         eka2l1::ptr<void> old_handler = local_data->trap_handler;
         local_data->trap_handler = new_handler;
 
+        LOG_DEBUG(KERNEL, "Exec::SetTrapHandler: thread {} of {} 0x{:X} -> 0x{:X}", kern->crr_thread()->name(),
+            kern->crr_process()->name(), old_handler.ptr_address(), new_handler.ptr_address());
         return old_handler;
     }
 
@@ -3424,10 +3428,15 @@ namespace eka2l1::epoc {
         return is_exception_handled(kern, h, type, true);
     }
 
+    // Both of these used to do val++/val-- on the pointer itself, so the count the guest asked
+    // to bump never moved and every reference held on a positive count was released at zero.
     BRIDGE_FUNC(std::int32_t, safe_inc_32, eka2l1::ptr<std::int32_t> val_ptr) {
         std::int32_t *val = val_ptr.get(kern->crr_process());
         std::int32_t org_val = *val;
-        *val > 0 ? val++ : 0;
+
+        if (org_val > 0) {
+            (*val)++;
+        }
 
         return org_val;
     }
@@ -3435,7 +3444,10 @@ namespace eka2l1::epoc {
     BRIDGE_FUNC(std::int32_t, safe_dec_32, eka2l1::ptr<std::int32_t> val_ptr) {
         std::int32_t *val = val_ptr.get(kern->crr_process());
         std::int32_t org_val = *val;
-        *val > 0 ? val-- : 0;
+
+        if (org_val > 0) {
+            (*val)--;
+        }
 
         return org_val;
     }
@@ -6354,6 +6366,12 @@ namespace eka2l1::epoc {
         BRIDGE_REGISTER(0x75, dll_set_tls_no_uid)
     };
 
+    // Fast executive calls 0x00800017, 0x00800018 and 0x0080001B sit inside the 9.3/9.4
+    // dispatch space but their behaviour is still unidentified, so they stay out of the table
+    // on purpose. RM-409 firmware (epoc93fp2) does call 0x00800018 right before avkon pulls in
+    // avkonfep.dll, and that call used to reach the guest as an arbitrary return value. It is
+    // only safe to leave them unregistered now that lib_manager::call_svc answers unknown
+    // ordinals with KErrNone.
     const eka2l1::hle::func_map svc_register_funcs_v93 = {
         /* FAST EXECUTIVE CALL */
         BRIDGE_REGISTER(0x00800000, wait_for_any_request),

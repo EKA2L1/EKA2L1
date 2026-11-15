@@ -78,6 +78,7 @@ void CHostDialogIme::DoCancel() {
 CHostBridgedImeFEP::CHostBridgedImeFEP(CCoeEnv &aConeEnvironment)
     : CCoeFep(aConeEnvironment)
     , iDialogPending(EFalse)
+    , iReclaimInlineEditOnForeground(EFalse)
     , iHasFep(EFalse)
     , iInFEPWork(EFalse)
     , iForeground(ETrue)
@@ -319,8 +320,12 @@ void CHostBridgedImeFEP::HandleGainingForeground() {
         HandleChangeInFocus();
         return;
     }
-    // Reclaim dialog if still pending while exiting foreground
-    if (iDialogPending) {
+    // Only reclaim a dialog that was actually cancelled on losing foreground.
+    // iDialogPending is also ETrue while inline editing is active (started by
+    // HandleChangeInFocusL); opening the dialog again in that state calls
+    // StartFepInlineEditL twice and panics with EIKCOCTL 66.
+    if (iReclaimInlineEditOnForeground) {
+        iReclaimInlineEditOnForeground = EFalse;
         TRAPD(err, OpenDialogInputL());
         if (err != KErrNone) {
             LogOut(KAvkonFepCat, _L("Text view is already owned (reclaiming foreground error)!"));
@@ -338,6 +343,7 @@ void CHostBridgedImeFEP::HandleLosingForeground() {
     if (iDialogPending) {
         CancelDialogL();
         iDialogPending = ETrue;
+        iReclaimInlineEditOnForeground = ETrue;
     }
 }
 

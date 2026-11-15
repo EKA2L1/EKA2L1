@@ -38,10 +38,12 @@ namespace eka2l1::epoc {
     static epoc::security_policy key_capture_policy({ epoc::cap_sw_event });
 
     void window_group::lost_focus() {
+        LOG_TRACE(SERVICE_WINDOW, "Group {} loses focus", common::ucs2_to_utf8(name));
         queue_event(epoc::event{ client_handle, epoc::event_code::focus_lost });
     }
 
     void window_group::gain_focus() {
+        LOG_TRACE(SERVICE_WINDOW, "Group {} gains focus", common::ucs2_to_utf8(name));
         queue_event(epoc::event{ client_handle, epoc::event_code::focus_gained });
     }
 

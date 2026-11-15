@@ -228,7 +228,12 @@ namespace eka2l1 {
         auto lib_handle_and_obj = ctx.sys->get_kernel_system()->create_and_add_thread<kernel::library>(
             static_cast<kernel::owner_type>(handle_owner), ctx.msg->own_thr, cs);
 
-        LOG_TRACE(SERVICE_LOADER, "Loaded library: {}", lib_name);
+        // Logged at debug level with the load address on purpose: trace lines sit in the spdlog
+        // buffer until something at debug or above arrives, so a guest that takes the whole host
+        // process down loses them. Without the base address a crash PC cannot be mapped back to
+        // an image once the session is over.
+        LOG_DEBUG(SERVICE_LOADER, "Loaded library: {} at 0x{:X} (process {})", lib_name, cs->get_code_run_addr(own_pr),
+            own_pr->name());
 
         if (info) {
             own_pr->signal_dll_lock(ctx.msg->own_thr);

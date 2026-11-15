@@ -24,6 +24,7 @@
 #include <services/window/screen.h>
 #include <services/window/window.h>
 
+#include <common/log.h>
 #include <common/rgb.h>
 #include <common/time.h>
 #include <config/app_settings.h>
@@ -616,6 +617,11 @@ namespace eka2l1::epoc {
 
     epoc::window_group *screen::update_focus(window_server *serv, epoc::window_group *closing_group) {
         epoc::window_group *old_focus = focus;
+
+        // Trace focus transitions; a missing focus_lost or a duplicate focus_gained
+        // is what desynchronises the FEP inline-edit state machine.
+        LOG_TRACE(SERVICE_WINDOW, "update_focus old=0x{:X} current_screen={}",
+            reinterpret_cast<std::uintptr_t>(old_focus), static_cast<int>(serv->get_current_focus_screen() == this));
 
         // Iterate through root's childs.
         focus = find_group_to_focus(root.get());

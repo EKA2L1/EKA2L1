@@ -73,6 +73,10 @@ private:
 
     TCoeInputCapabilities iInputCapabilities;
     TBool iDialogPending;
+    // Set only by HandleLosingForeground: the dialog must be reclaimed on the
+    // next HandleGainingForeground. iDialogPending alone also means "inline
+    // editing is currently active", so it must not be used as the reclaim flag.
+    TBool iReclaimInlineEditOnForeground;
     TBool iHasFep;
     TBool iInFEPWork;
     TBool iForeground;

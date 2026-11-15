@@ -40,6 +40,10 @@ namespace eka2l1::epoc {
     }
 
     std::uint32_t event_fifo::queue_event(const event &evt) {
+        if ((evt.type == epoc::event_code::focus_lost) || (evt.type == epoc::event_code::focus_gained)) {
+            LOG_TRACE(SERVICE_WINDOW, "Focus event queued: type={} handle=0x{:X}", static_cast<int>(evt.type), evt.handle);
+        }
+
         const std::lock_guard<std::mutex> guard(lock_);
 
         if (q_.size() == maximum_element) {

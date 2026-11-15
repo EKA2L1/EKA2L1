@@ -20,6 +20,7 @@
 
 #include <algorithm>
 #include <atomic>
+#include <cstring>
 #include <queue>
 #include <thread>
 
@@ -48,6 +49,7 @@
 #include <loader/romimage.h>
 #include <mem/control.h>
 #include <mem/mem.h>
+#include <mem/page.h>
 #include <mem/ptr.h>
 #include <vfs/vfs.h>
 
@@ -368,6 +370,28 @@ namespace eka2l1 {
                 setup_stub_io_mapping(occurred);
                 return true;
             }
+        } else {
+            // Some firmware DLLs are linked against a hardcoded address for a shared user-data
+            // area just below the shared data region. RM-409's s2gvariantclient.dll zeroes a
+            // table at 0x3FFB4000 while Maps starts, and the real kernel has a chunk mapped
+            // there. EKA2L1 leaves that 1MB window unmapped, so the first write terminates the
+            // app with KERN-EXEC 3. Give the guest the scratch mapping instead; nothing in the
+            // emulator writes to this area, so the DLL just sees zeroed shared data.
+            static constexpr std::uint32_t SHARED_WINDOW_SIZE = common::MB(1);
+            const address window_base = mem::shared_data - SHARED_WINDOW_SIZE;
+
+            if ((occurred >= window_base) && (occurred < mem::shared_data)) {
+                if (!hardcoded_shared_chunk_) {
+                    hardcoded_shared_chunk_ = create<kernel::chunk>(mem_, nullptr, "StubSharedUserDataMapping", 0,
+                        SHARED_WINDOW_SIZE, SHARED_WINDOW_SIZE, prot_read_write, kernel::chunk_type::normal,
+                        kernel::chunk_access::kernel_mapping, kernel::chunk_attrib::none, 0, false, window_base, nullptr);
+                }
+
+                if (hardcoded_shared_chunk_) {
+                    LOG_WARN(KERNEL, "Mapped hardcoded shared user data window at 0x{:X} for thread {}", window_base, crr_thread()->name());
+                    return true;
+                }
+            }
         }
 
         return false;
@@ -381,7 +405,76 @@ namespace eka2l1 {
                 return true;
             }
 
-            LOG_ERROR(KERNEL, "Access violation {} address 0x{:X} in thread {}", (exception_type == arm::exception_type_access_violation_read) ? "reading" : "writing", exception_data, crr_thread()->name());
+            // Name the image behind the faulting PC. Without it an access violation in a system
+            // application only says that some guest code wrote somewhere it should not have, and
+            // the log gives no way to find that guest code.
+            {
+                // A fault while running on a corrupted trap handler is reported here with the
+                // handler value and its first bytes: the guest only sees KERN-EXEC 3 otherwise.
+                kernel::thread *crash_thr = crr_thread();
+                kernel::process *crash_pr = crash_thr ? crash_thr->owning_process() : nullptr;
+                kernel::thread_local_data *ldata = crash_thr ? crash_thr->get_local_data() : nullptr;
+                const address th = ldata ? ldata->trap_handler.ptr_address() : 0;
+                std::uint32_t th_words[4] = { 0, 0, 0, 0 };
+
+                if (th && crash_pr) {
+                    std::uint32_t *th_ptr = reinterpret_cast<std::uint32_t *>(crash_pr->get_ptr_on_addr_space(th));
+
+                    if (th_ptr) {
+                        std::memcpy(th_words, th_ptr, sizeof(th_words));
+                    }
+                }
+
+                LOG_ERROR(KERNEL, "Access violation {} address 0x{:X} in thread {} (pc=0x{:X}, faulting module: {})",
+                    (exception_type == arm::exception_type_access_violation_read) ? "reading" : "writing", exception_data,
+                    crash_thr ? crash_thr->name() : "", core->get_pc(),
+                    get_lib_manager()->describe_code_address(core->get_pc(), crr_process()));
+                LOG_ERROR(KERNEL, "  crash context: process {}, trap_handler=0x{:X}, handler bytes=0x{:X} 0x{:X} 0x{:X} 0x{:X}",
+                    crash_pr ? crash_pr->name() : "", th, th_words[0], th_words[1], th_words[2], th_words[3]);
+                LOG_ERROR(KERNEL, "  registers: r0=0x{:X} r1=0x{:X} r2=0x{:X} r3=0x{:X} lr=0x{:X} sp=0x{:X} cpsr=0x{:X}",
+                    core->get_reg(0), core->get_reg(1), core->get_reg(2), core->get_reg(3), core->get_reg(14),
+                    core->get_reg(13), core->get_cpsr());
+                std::uint32_t code_words[4] = { 0, 0, 0, 0 };
+                if (crash_pr) {
+                    std::uint32_t *code_ptr = reinterpret_cast<std::uint32_t *>(crash_pr->get_ptr_on_addr_space(core->get_pc() & ~1u));
+                    if (code_ptr) {
+                        std::memcpy(code_words, code_ptr, sizeof(code_words));
+                    }
+                }
+                LOG_ERROR(KERNEL, "  code at pc: 0x{:X} 0x{:X} 0x{:X} 0x{:X}", code_words[0], code_words[1],
+                    code_words[2], code_words[3]);
+
+                const address crash_sp = core->get_reg(13);
+                std::uint32_t stack_words[32] = { 0 };
+                if (crash_pr && crash_sp) {
+                    std::uint32_t *stack_ptr = reinterpret_cast<std::uint32_t *>(crash_pr->get_ptr_on_addr_space(crash_sp));
+                    if (stack_ptr) {
+                        std::memcpy(stack_words, stack_ptr, sizeof(stack_words));
+                    }
+                }
+
+                for (int line = 0; line < 4; line++) {
+                    LOG_ERROR(KERNEL, "  stack+0x{:02X}: 0x{:X} 0x{:X} 0x{:X} 0x{:X} 0x{:X} 0x{:X} 0x{:X} 0x{:X}",
+                        line * 32, stack_words[line * 8 + 0], stack_words[line * 8 + 1], stack_words[line * 8 + 2],
+                        stack_words[line * 8 + 3], stack_words[line * 8 + 4], stack_words[line * 8 + 5],
+                        stack_words[line * 8 + 6], stack_words[line * 8 + 7]);
+                }
+
+                // Print every loaded image with its runtime range so a return address in the
+                // stack can be attributed to a module without a disassembler session.
+                for (auto &seg_obj : codesegs_) {
+                    codeseg_ptr seg = static_cast<kernel::codeseg *>(seg_obj.get());
+                    if (!seg) {
+                        continue;
+                    }
+
+                    const address seg_base = seg->get_code_run_addr(crash_pr);
+                    if (seg_base) {
+                        LOG_ERROR(KERNEL, "  module {} base=0x{:X} end=0x{:X}", seg->name(), seg_base,
+                            seg_base + seg->get_code_size());
+                    }
+                }
+            }
             break;
 
         case arm::exception_type_undefined_inst:
