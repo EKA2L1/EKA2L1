@@ -49,6 +49,7 @@
 #include <atomic>
 #include <fstream>
 #include <string>
+#include <vector>
 
 #include <disasm/disasm.h>
 #include <drivers/itc.h>
@@ -604,6 +605,7 @@ namespace eka2l1 {
         void mount(drive_number drv, const drive_media media, std::string path, const std::uint32_t attrib = io_attrib_none);
         void mount_device_drives();
         bool mount_device_drive(const drive_number drv);
+        void bootstrap_guest_databases();
         std::string get_device_drive_path(const drive_number drv);
         bool remount_device_drives();
         zip_mount_error mount_game_zip(drive_number drv, const drive_media media, const std::string &zip_path, const std::uint32_t attrib = io_attrib_none, progress_changed_callback progress_cb = nullptr, cancel_requested_callback cancel_cb = nullptr);
@@ -883,6 +885,60 @@ namespace eka2l1 {
         return add_path(conf_->storage, device_drive_folder(dvc->firmware_code, dvc->isolated_drives, drv));
     }
 
+    // The private stores that a factory device ships on C:. They are staged with the other
+    // runtime resources ("resources/..."), which every frontend exposes to the working
+    // directory: desktop copies them at build time, Android unpacks its assets there, and iOS
+    // points runtime_resource_path() into the app bundle.
+    static constexpr const char *BOOTSTRAP_DATABASE_FOLDER = "resources/bootstrap/";
+
+    void system_impl::bootstrap_guest_databases() {
+        static const struct {
+            const char *template_name;
+            const char16_t *guest_path;
+        } databases[] = {
+            { "contacts.cdb", u"C:\\private\\10003a73\\contacts.cdb" },
+            { "Calendar", u"C:\\private\\10003a5b\\Calendar" }
+        };
+
+        for (const auto &db : databases) {
+            // Never touch a store that is already there: it holds the user's own data.
+            if (io_->exist(db.guest_path)) {
+                continue;
+            }
+
+            const std::string template_path = eka2l1::runtime_resource_path(std::string(BOOTSTRAP_DATABASE_FOLDER) + db.template_name);
+            std::ifstream template_file(template_path, std::ios::binary);
+
+            if (!template_file) {
+                LOG_WARN(SYSTEM, "Guest database template is missing, cannot preinstall {} (looked in {})",
+                    common::ucs2_to_utf8(db.guest_path), template_path);
+                continue;
+            }
+
+            const std::vector<char> content((std::istreambuf_iterator<char>(template_file)),
+                std::istreambuf_iterator<char>());
+
+            if (content.empty()) {
+                LOG_WARN(SYSTEM, "Guest database template {} is empty", template_path);
+                continue;
+            }
+
+            io_->create_directories(eka2l1::file_directory(db.guest_path));
+
+            symfile destination = io_->open_file(db.guest_path, WRITE_MODE | BIN_MODE);
+            if (!destination) {
+                LOG_ERROR(SYSTEM, "Unable to preinstall guest database {}", common::ucs2_to_utf8(db.guest_path));
+                continue;
+            }
+
+            destination->write_file(content.data(), static_cast<std::uint32_t>(content.size()), 1);
+            destination->close();
+
+            LOG_INFO(SYSTEM, "Preinstalled guest database {} from {} ({} bytes)",
+                common::ucs2_to_utf8(db.guest_path), template_path, content.size());
+        }
+    }
+
     bool system_impl::mount_device_drive(const drive_number drv) {
         const std::string path = get_device_drive_path(drv);
         if (path.empty()) {
@@ -904,6 +960,16 @@ namespace eka2l1 {
         if (std::optional<drive> entry = io_->get_drive_entry(drv)) {
             mounted.folder = path;
             mounted.real_path = entry->real_path;
+        }
+
+        // A phone leaves the factory with the servers' private stores already on C:. A newly
+        // installed emulator device instead starts with an empty drive, and the servers that
+        // own these stores (CNTSRV, AGSVEXE) open them with "must already exist" semantics, so
+        // apps that enumerate the search domains (Search) fail before they can show anything.
+        // C: is the drive those stores live on, and every frontend mounts it before the first
+        // guest process runs, so this is the one place that sees a usable C: on all of them.
+        if (drv == drive_c) {
+            bootstrap_guest_databases();
         }
 
         return true;

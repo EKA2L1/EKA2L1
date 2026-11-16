@@ -1345,6 +1345,18 @@ namespace eka2l1 {
         ctx.complete(epoc::error_none);
     }
 
+    void applist_session::init_server_applist(service::ipc_context &ctx) {
+        // RApaLsSession::GetServerApps is a "call to initialize" request: the completion code is
+        // the number of server applications that implement the requested service, and the client
+        // then walks them with GetNextApp. EKA2L1 does not model app services, so the truthful
+        // answer is an empty list. Answering is mandatory - leaving the request unanswered hangs
+        // the caller's synchronous SendReceive, which is how the AIW provider froze Search.
+        filter_method_ = APP_FILTER_NONE;
+        current_index_ = 0;
+
+        ctx.complete(0);
+    }
+
     void applist_session::get_next_app(service::ipc_context &ctx) {
         if (filter_method_ == APP_FILTER_NONE) {
             ctx.complete(epoc::error_not_ready);
@@ -1370,6 +1382,28 @@ namespace eka2l1 {
         }
 
         ctx.complete(epoc::error_not_found);
+    }
+
+    // Every dispatched request must be answered. An unknown opcode used to be logged and then
+    // dropped, which leaves the client's synchronous SendReceive pending forever - the guest has
+    // no timeout and simply freezes. Symbian answers an unimplemented opcode with
+    // KErrNotSupported, so do the same and name the caller to make the next gap easy to find.
+    static void reply_unsupported_opcode(service::ipc_context *ctx) {
+        std::string thread_name = "?";
+        std::string process_name = "?";
+
+        if (ctx->msg->own_thr) {
+            thread_name = ctx->msg->own_thr->name();
+
+            if (kernel::process *own_pr = ctx->msg->own_thr->owning_process()) {
+                process_name = own_pr->name();
+            }
+        }
+
+        LOG_ERROR(SERVICE_APPLIST, "Unimplemented applist opcode 0x{:X} (thread={}, process={}), replying KErrNotSupported",
+            ctx->msg->function, thread_name, process_name);
+
+        ctx->complete(epoc::error_not_supported);
     }
 
     void applist_session::fetch(service::ipc_context *ctx) {
@@ -1401,7 +1435,7 @@ namespace eka2l1 {
                 break;
 
             default:
-                LOG_ERROR(SERVICE_APPLIST, "Unimplemented applist opcode {}", ctx->msg->function);
+                reply_unsupported_opcode(ctx);
                 break;
             }
         } else if (llevel == APA_LEGACY_LEVEL_S60V2) {
@@ -1419,7 +1453,7 @@ namespace eka2l1 {
                 break;
 
             default:
-                LOG_ERROR(SERVICE_APPLIST, "Unimplemented applist opcode {}", ctx->msg->function);
+                reply_unsupported_opcode(ctx);
                 break;
             }
         } else if (llevel == APA_LEGACY_LEVEL_TRANSITION) {
@@ -1449,7 +1483,7 @@ namespace eka2l1 {
                 break;
 
             default:
-                LOG_ERROR(SERVICE_APPLIST, "Unimplemented applist opcode 0x{:X}", ctx->msg->function);
+                reply_unsupported_opcode(ctx);
                 break;
             }
         } else {
@@ -1542,6 +1576,10 @@ namespace eka2l1 {
                 get_next_app(*ctx);
                 break;
 
+            case applist_request_init_server_applist:
+                init_server_applist(*ctx);
+                break;
+
             // Registries are scanned before any guest process runs, so the first scan is
             // always complete already and the observer is satisfied as it registers.
             case applist_request_register_list_population_complete_observer:
@@ -1550,7 +1588,7 @@ namespace eka2l1 {
                 break;
 
             default:
-                LOG_ERROR(SERVICE_APPLIST, "Unimplemented applist opcode 0x{:X}", ctx->msg->function);
+                reply_unsupported_opcode(ctx);
                 break;
             }
         }

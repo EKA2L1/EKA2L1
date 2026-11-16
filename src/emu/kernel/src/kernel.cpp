@@ -28,6 +28,7 @@
 #include <cpu/arm_interface.h>
 #include <cpu/arm_utils.h>
 
+#include <common/algorithm.h>
 #include <common/armemitter.h>
 #include <common/buffer.h>
 #include <common/common.h>
@@ -995,6 +996,15 @@ namespace eka2l1 {
     // We can support also ELF!
     process_ptr kernel_system::spawn_new_process(const std::u16string &path, const std::u16string &cmd_arg, const kernel::uid promised_uid3,
         const std::uint32_t stack_size) {
+        // Temporary probe for the baksrvs summon that freezes Search's startup. Only this process
+        // is traced: spawning happens for every app launch and would otherwise flood the log.
+        const std::string probe_name = eka2l1::replace_extension(eka2l1::filename(common::ucs2_to_utf8(path)), "");
+        const bool probe_enabled = (common::lowercase_string(probe_name) == "baksrvs");
+
+        if (probe_enabled) {
+            LOG_ERROR(KERNEL, "[SPAWN-DIAG] {}: enter, path={}", probe_name, common::ucs2_to_utf8(path));
+        }
+
         if (path == kernel::BRIDAGED_EXECUTABLE_NAME) {
             // Spawn a fake process that's linked to a real process
             return create<kernel::guomen_process>(mem_, cmd_arg);
@@ -1015,6 +1025,11 @@ namespace eka2l1 {
         std::u16string full_path;
         auto imgs = lib_mngr_->try_search_and_parse(corrected_path, &full_path);
 
+        if (probe_enabled) {
+            LOG_ERROR(KERNEL, "[SPAWN-DIAG] {}: image parsed, e32={} rom={}", probe_name, static_cast<bool>(imgs.first),
+                static_cast<bool>(imgs.second));
+        }
+
         if (!imgs.first && !imgs.second) {
             return nullptr;
         }
@@ -1027,6 +1042,10 @@ namespace eka2l1 {
 
         if (!pr) {
             return nullptr;
+        }
+
+        if (probe_enabled) {
+            LOG_ERROR(KERNEL, "[SPAWN-DIAG] {}: process object created", probe_name);
         }
 
         codeseg_ptr cs = nullptr;
@@ -1090,7 +1109,15 @@ namespace eka2l1 {
             cs->set_full_path(path);
         }
 
+        if (probe_enabled) {
+            LOG_ERROR(KERNEL, "[SPAWN-DIAG] {}: codeseg loaded, constructing process", probe_name);
+        }
+
         pr->construct_with_codeseg(cs, new_stack_size, heap_min, heap_max, pri);
+
+        if (probe_enabled) {
+            LOG_ERROR(KERNEL, "[SPAWN-DIAG] {}: spawn complete", probe_name);
+        }
 
         return pr;
     }

@@ -18,6 +18,10 @@
  * along with this program. If not, see <http://www.gnu.org/licenses/>.
  */
 
+#include <algorithm>
+#include <cstdio>
+#include <string>
+
 #include <common/uid.h>
 #include <utils/chunk.h>
 #include <utils/des.h>
@@ -994,6 +998,50 @@ namespace eka2l1::epoc {
         }
 
         const std::int32_t result = do_ipc_manipulation(kern, msg->own_thr, param_ptr_host, *info_host, start_offset);
+
+        // Diagnostic: dump what ecomserver writes back into the client descriptors (the plugin
+        // implementation list), so a missing implementation can be told from a client-side bug.
+        {
+            const std::string caller_name = crr_process ? crr_process->name() : "";
+            std::string lowered = caller_name;
+            std::transform(lowered.begin(), lowered.end(), lowered.begin(),
+                [](unsigned char c) { return static_cast<char>(::tolower(c)); });
+
+            if (lowered.rfind("ecomserver", 0) == 0) {
+                const bool is_read = !(info_host->flags & IPC_DIR_WRITE);
+                const std::uint8_t *dump_ptr = info_host->target_ptr.get(crr_process);
+                const std::uint32_t dump_cap = is_read ? 16 : 32;
+                std::uint32_t dump_size = is_read ? static_cast<std::uint32_t>(std::max<std::int32_t>(result, 0))
+                                                  : std::min<std::uint32_t>(info_host->target_length, dump_cap);
+                dump_size = std::min<std::uint32_t>(dump_size, dump_cap);
+
+                std::string hex;
+                std::string words;
+                char buf[16];
+
+                if (dump_ptr && dump_size) {
+                    for (std::uint32_t i = 0; i < dump_size; i++) {
+                        std::snprintf(buf, sizeof(buf), "%02X", dump_ptr[i]);
+                        hex += buf;
+                        if ((i & 3) == 3) {
+                            hex += ' ';
+                        }
+                    }
+
+                    for (std::uint32_t i = 0; i + 4 <= dump_size; i += 4) {
+                        std::uint32_t word = 0;
+                        std::memcpy(&word, dump_ptr + i, 4);
+                        std::snprintf(buf, sizeof(buf), " %X", word);
+                        words += buf;
+                    }
+                }
+
+                LOG_ERROR(KERNEL, "[ECOM-IPC] copy {} param={} dir={} offset={} ret={} hex=[{}] u32:{} client={}",
+                    (result < 0) ? "failed" : "ok", param, is_read ? "READ" : "WRITE", start_offset, result, hex, words,
+                    msg->own_thr ? msg->own_thr->owning_process()->name() : "?");
+            }
+        }
+
         msg->unref();
 
         return result;
@@ -1388,7 +1436,67 @@ namespace eka2l1::epoc {
 
     BRIDGE_FUNC(eka2l1::ptr<void>, leave_start) {
         kernel::thread *thr = kern->crr_thread();
-        LOG_TRACE(KERNEL, "Leave started! Guess leave code: {}", static_cast<std::int32_t>(kern->get_cpu()->get_reg(0)));
+        const std::int32_t leave_code = static_cast<std::int32_t>(kern->get_cpu()->get_reg(0));
+        const address caller = kern->get_cpu()->get_pc();
+
+        // Elevated from TRACE: whether the search domain lookup leaves before reaching ECom's IPC
+        // is the difference between "server returned nothing" and "client gave up locally".
+        const address leave_lr = kern->get_cpu()->get_reg(14);
+
+        LOG_ERROR(KERNEL, "[LEAVE] start code={} thread={} process={} depth={} pc=0x{:X} ({}) lr=0x{:X} ({})", leave_code,
+            thr ? thr->name() : "?", kern->crr_process() ? kern->crr_process()->name() : "?", thr->get_leave_depth(), caller,
+            kern->get_lib_manager()->describe_code_address(caller, kern->crr_process()), leave_lr,
+            kern->get_lib_manager()->describe_code_address(leave_lr, kern->crr_process()));
+
+        // For the search application and the contacts server: the leave is raised inside euser's Leave
+        // wrapper, so the module that asked for it is only visible as a return address further up the
+        // guest stack. CNTSRV (10003A73) is included because its Leave(-12) is what starves the
+        // Contacts plugin of its data model.
+        {
+            std::string process_lower = kern->crr_process() ? kern->crr_process()->name() : "";
+            std::transform(process_lower.begin(), process_lower.end(), process_lower.begin(),
+                [](unsigned char c) { return static_cast<char>(::tolower(c)); });
+
+            const bool is_cntsrv = kern->crr_process()
+                && (std::get<2>(kern->crr_process()->get_uid_type()) == 0x10003A73);
+
+            if (process_lower.rfind("search", 0) == 0 || process_lower.rfind("activesearch", 0) == 0
+                || process_lower.rfind("cntsrv", 0) == 0 || is_cntsrv) {
+                const address sp = kern->get_cpu()->get_reg(13);
+                LOG_ERROR(KERNEL, "[LEAVE] ctx sp=0x{:X} r1=0x{:X} r2=0x{:X} r3=0x{:X}", sp,
+                    kern->get_cpu()->get_reg(1), kern->get_cpu()->get_reg(2), kern->get_cpu()->get_reg(3));
+
+                std::uint32_t stack_words[96] = { 0 };
+                std::uint32_t *stack_ptr = reinterpret_cast<std::uint32_t *>(
+                    kern->crr_process()->get_ptr_on_addr_space(sp));
+
+                if (stack_ptr) {
+                    std::memcpy(stack_words, stack_ptr, sizeof(stack_words));
+                }
+
+                for (int line = 0; line < 12; line++) {
+                    LOG_ERROR(KERNEL, "[LEAVE] stack+0x{:02X}: 0x{:X} 0x{:X} 0x{:X} 0x{:X} 0x{:X} 0x{:X} 0x{:X} 0x{:X}",
+                        line * 32, stack_words[line * 8 + 0], stack_words[line * 8 + 1], stack_words[line * 8 + 2],
+                        stack_words[line * 8 + 3], stack_words[line * 8 + 4], stack_words[line * 8 + 5],
+                        stack_words[line * 8 + 6], stack_words[line * 8 + 7]);
+                }
+
+                for (int i = 0; i < 96; i++) {
+                    const std::uint32_t candidate = stack_words[i];
+
+                    if (!candidate) {
+                        continue;
+                    }
+
+                    const std::string module = kern->get_lib_manager()->describe_code_address(candidate,
+                        kern->crr_process());
+
+                    if (!module.empty() && (module.find("unknown") == std::string::npos)) {
+                        LOG_ERROR(KERNEL, "[LEAVE] stack+0x{:02X} word[{}]=0x{:X} -> {}", i * 4, i, candidate, module);
+                    }
+                }
+            }
+        }
 
         thr->increase_leave_depth();
 
@@ -1403,7 +1511,8 @@ namespace eka2l1::epoc {
             LOG_CRITICAL(KERNEL, "Invalid leave, leave depth is negative!");
         }
 
-        LOG_TRACE(KERNEL, "Leave trapped by trap handler.");
+        LOG_ERROR(KERNEL, "[LEAVE] end thread={} process={} depth={}", thr ? thr->name() : "?",
+            kern->crr_process() ? kern->crr_process()->name() : "?", thr->get_leave_depth());
     }
 
     BRIDGE_FUNC(std::int32_t, debug_mask) {

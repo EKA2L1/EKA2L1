@@ -18,6 +18,9 @@
  * along with this program. If not, see <http://www.gnu.org/licenses/>.
  */
 
+#include <algorithm>
+#include <cctype>
+
 #include <common/log.h>
 #include <utils/err.h>
 
@@ -64,6 +67,24 @@ namespace eka2l1::service {
     }
 
     int server::deliver(ipc_msg_ptr msg) {
+        // Diagnostic: trace ECom client/server traffic. ecomserver answers the plugin lookups
+        // that decide whether a search domain implementation can be created.
+        //
+        // Only the server object may be inspected here. request_own_thread and msg->own_thr are
+        // raw kernel pointers and can already be torn down when a pending message is delivered
+        // during client teardown; dereferencing them turned that teardown into a host SIGSEGV on
+        // the emulator thread (server::deliver+0x30, RxCachedThreadS) the first time a fresh
+        // device exercised the contacts/calendar servers.
+        std::string lowered = raw_name();
+        std::transform(lowered.begin(), lowered.end(), lowered.begin(),
+            [](unsigned char c) { return static_cast<char>(::tolower(c)); });
+
+        if (lowered.rfind("ecomserver", 0) == 0) {
+            LOG_ERROR(KERNEL, "[ECOM-IPC] deliver to {} op=0x{:X} args=0x{:X} 0x{:X} 0x{:X} 0x{:X} flags=0x{:X}",
+                raw_name(), msg->function, msg->args.args[0],
+                msg->args.args[1], msg->args.args[2], msg->args.args[3], msg->args.flag);
+        }
+
         // Is ready
         if (ready()) {
             accept(msg, true);

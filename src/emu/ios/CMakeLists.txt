@@ -118,6 +118,16 @@ target_sources(${EKA2L1_IOS_APP} PRIVATE ${EKA2L1_IOS_UPSCALE_FILES})
 set_source_files_properties(${EKA2L1_IOS_UPSCALE_FILES} PROPERTIES
     MACOSX_PACKAGE_LOCATION "emures/resources/upscale")
 
+# emures/resources/bootstrap: the guest private stores a factory device ships with
+# (contacts.cdb, Calendar). system_impl::bootstrap_guest_databases() copies them
+# onto drive C when it is mounted and they are missing, reading them through
+# runtime_resource_path("resources/bootstrap/..").
+file(GLOB EKA2L1_IOS_BOOTSTRAP_FILES
+    "${CMAKE_CURRENT_SOURCE_DIR}/../system/resources/bootstrap/*")
+target_sources(${EKA2L1_IOS_APP} PRIVATE ${EKA2L1_IOS_BOOTSTRAP_FILES})
+set_source_files_properties(${EKA2L1_IOS_BOOTSTRAP_FILES} PROPERTIES
+    MACOSX_PACKAGE_LOCATION "emures/resources/bootstrap")
+
 # emures/patch: the prebuilt HLE patch DLLs + .map files that
 # lib_manager::load_patch_libraries (epoc.cpp) scans at boot to apply ROM /
 # library patches (audio via mediaclientaudiostream, the scdv screen driver,

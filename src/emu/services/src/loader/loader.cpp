@@ -123,7 +123,18 @@ namespace eka2l1 {
         }
 
         kernel_system *kern = ctx.sys->get_kernel_system();
+
+        // A summon that never comes back freezes the whole guest with no crash to look at. Name
+        // the caller and the outcome so the next stall can be placed on one side of this call.
+        kernel::thread *caller_thread = ctx.msg->own_thr;
+        kernel::process *caller_process = caller_thread ? caller_thread->owning_process() : nullptr;
+
+        LOG_ERROR(SERVICE_LOADER, "[LOADER-DIAG] spawn begin target={} caller_thread={} caller_process={}",
+            name_process, caller_thread ? caller_thread->name() : "?", caller_process ? caller_process->name() : "?");
+
         process_ptr pr = kern->spawn_new_process(*process_name16, *process_args, uid3, stack_size);
+
+        LOG_ERROR(SERVICE_LOADER, "[LOADER-DIAG] spawn end target={} returned={}", name_process, pr ? "process" : "null");
 
         if (!pr) {
             LOG_DEBUG(SERVICE_LOADER, "Try spawning process {} failed", name_process);

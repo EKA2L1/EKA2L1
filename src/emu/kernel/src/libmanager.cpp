@@ -1273,6 +1273,7 @@ namespace eka2l1::hle {
                 }
             }
 
+            LOG_ERROR(KERNEL, "Library load FAILED: {} (no mounted drive holds the rooted path)", common::ucs2_to_utf8(name));
             return nullptr;
         }
 
@@ -1320,10 +1321,13 @@ namespace eka2l1::hle {
                 }
             }
 
+            LOG_ERROR(KERNEL, "Library load FAILED: {} (not found in any search path)", common::ucs2_to_utf8(name));
             return nullptr;
         }
 
         if (!io_->exist(lib_path)) {
+            LOG_ERROR(KERNEL, "Library load FAILED: {} (path does not exist: {})", common::ucs2_to_utf8(name),
+                common::ucs2_to_utf8(lib_path));
             return nullptr;
         }
 

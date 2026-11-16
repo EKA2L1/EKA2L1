@@ -22,6 +22,7 @@
 #include <services/fs/op.h>
 #include <services/fs/parser.h>
 #include <services/fs/std.h>
+#include <services/fs/diag.h>
 
 #include <utils/des.h>
 
@@ -585,7 +586,20 @@ namespace eka2l1 {
             return;
         }
 
-        ss_path = std::move(new_path.value());
+        // Symbian resolves the new path against the current session path: a rooted path without a
+        // drive letter (the \Private\<SID>\ form RFs::PrivatePath hands out) lives on the drive of
+        // the current session path, and a relative path is relative to it. Keeping the raw string
+        // leaves ss_path without a drive, and get_full_symbian_path can then only copy the empty
+        // root name of ss_path, so every later rooted operation fails with KErrPathNotFound.
+        const std::u16string resolved_path = get_full_symbian_path(ss_path, new_path.value());
+
+        kernel::process *own_pr = ctx->msg->own_thr ? ctx->msg->own_thr->owning_process() : nullptr;
+
+        LOG_ERROR(SERVICE_EFSRV, "[FS-DIAG] set session path request={} resolved={} process={}",
+            common::ucs2_to_utf8(new_path.value()), common::ucs2_to_utf8(resolved_path),
+            own_pr ? own_pr->name() : "?");
+
+        ss_path = resolved_path;
         ctx->complete(epoc::error_none);
     }
 
@@ -892,6 +906,14 @@ namespace eka2l1 {
 
         io_system *io = ctx->sys->get_io_system();
 
+        kernel::process *mkdir_own_pr = ctx->msg->own_thr ? ctx->msg->own_thr->owning_process() : nullptr;
+        const bool mkdir_contact_diag = is_contact_diag_process(mkdir_own_pr) || is_contact_diag_path(common::ucs2_to_utf8(dir.value()));
+
+        if (mkdir_contact_diag) {
+            LOG_ERROR(SERVICE_EFSRV, "[FS-DIAG] mkdir path={} all={} process={}", common::ucs2_to_utf8(dir.value()),
+                *ctx->get_argument_value<std::int32_t>(1) != 0, mkdir_own_pr ? mkdir_own_pr->name() : "?");
+        }
+
         bool res = false;
 
         if (!io->exist(dir.value())) {
@@ -900,6 +922,11 @@ namespace eka2l1 {
             } else {
                 res = io->create_directory(eka2l1::file_directory(*dir));
             }
+        }
+
+        if (mkdir_contact_diag) {
+            LOG_ERROR(SERVICE_EFSRV, "[FS-DIAG] mkdir result path={} ok={} process={}", common::ucs2_to_utf8(dir.value()),
+                res, mkdir_own_pr ? mkdir_own_pr->name() : "?");
         }
 
         if (!res) {
@@ -967,9 +994,22 @@ namespace eka2l1 {
 
         std::optional<entry_info> entry_hle = io->get_entry_info(fname);
 
+        kernel::process *entry_own_pr = ctx->msg->own_thr ? ctx->msg->own_thr->owning_process() : nullptr;
+        const bool entry_contact_diag = is_contact_diag_server_process(entry_own_pr) || is_contact_diag_path(common::ucs2_to_utf8(fname));
+
         if (!entry_hle) {
+            if (entry_contact_diag) {
+                LOG_ERROR(SERVICE_EFSRV, "[FS-DIAG] stat FAILED path={} err=not_found(-2) process={}",
+                    common::ucs2_to_utf8(fname), entry_own_pr ? entry_own_pr->name() : "?");
+            }
+
             ctx->complete(epoc::error_not_found);
             return;
+        }
+
+        if (entry_contact_diag) {
+            LOG_ERROR(SERVICE_EFSRV, "[FS-DIAG] stat ok path={} size={} process={}", common::ucs2_to_utf8(fname),
+                entry_hle->size, entry_own_pr ? entry_own_pr->name() : "?");
         }
 
         epoc::fs::entry entry;

@@ -20,6 +20,7 @@
 
 #include <services/fs/fs.h>
 #include <services/fs/std.h>
+#include <services/fs/diag.h>
 
 #include <kernel/kernel.h>
 #include <system/epoc.h>
@@ -42,6 +43,24 @@
 #include <services/fs/op.h>
 
 namespace eka2l1 {
+    // Read-only diagnostic for the ECOM registry reads (search framework plugin lookup).
+    static bool is_ecom_diag_path(const std::string &path_utf8) {
+        std::string lower = path_utf8;
+        std::transform(lower.begin(), lower.end(), lower.begin(), [](unsigned char c) { return static_cast<char>(::tolower(c)); });
+
+        // Built with an explicit backslash code so the literal does not depend on C escaping.
+        static const std::string resource_apps = []() {
+            std::string s("resource");
+            s += static_cast<char>(0x5C);
+            s += "apps";
+            return s;
+        }();
+
+        return (lower.find("10009d8f") != std::string::npos) || (lower.find("plugins") != std::string::npos)
+            || (lower.find(resource_apps) != std::string::npos) || (lower.find("resourceapps") != std::string::npos)
+            || (lower.find("activesearch") != std::string::npos);
+    }
+
     // Whether the directory is exactly the calling process's own private directory,
     // <drive>:\private\<sid>\.
     static bool is_process_own_private_dir(kernel::process *pr, const std::u16string &dir) {
@@ -621,6 +640,14 @@ namespace eka2l1 {
         size_t read_finish_len = vfs_file->read_file(read_data.data(), 1, read_len);
         ctx->write_data_to_descriptor_argument(0, reinterpret_cast<uint8_t *>(read_data.data()), static_cast<std::uint32_t>(read_finish_len));
 
+        // ecom-0-0.spi is the registry Search depends on; log every read of it (99884 bytes on this
+        // firmware) with the requested range and how much came back.
+        if (size == 99884) {
+            LOG_ERROR(SERVICE_EFSRV, "[ECOM-DIAG] read handle=0x{:X} size={} off={} want={} got={} process={}", *handle_res,
+                size, read_pos, read_len, read_finish_len,
+                ctx->msg->own_thr ? ctx->msg->own_thr->owning_process()->name() : "?");
+        }
+
         //LOG_TRACE(SERVICE_EFSRV, "Readed {} from {} to address 0x{:x}", read_finish_len, read_pos, ctx->msg->args.args[0]);
         ctx->complete(epoc::error_none);
     }
@@ -832,6 +859,13 @@ namespace eka2l1 {
         if (!io->exist(full_path)) {
             LOG_TRACE(SERVICE_EFSRV, "Directory for temp file not exists", common::ucs2_to_utf8(full_path));
 
+            if (is_contact_diag_process(ctx->msg->own_thr ? ctx->msg->own_thr->owning_process() : nullptr)
+                || is_contact_diag_path(common::ucs2_to_utf8(full_path))) {
+                LOG_ERROR(SERVICE_EFSRV, "[FS-DIAG] temp FAILED path={} err=path_not_found(-12) process={}",
+                    common::ucs2_to_utf8(full_path),
+                    ctx->msg->own_thr ? ctx->msg->own_thr->owning_process()->name() : "?");
+            }
+
             ctx->complete(epoc::error_path_not_found);
             return;
         }
@@ -983,6 +1017,15 @@ namespace eka2l1 {
 
         target_file_path.value() = get_full_symbian_path(ss_path, target_file_path.value());
 
+        kernel::process *read_own_pr = ctx->msg->own_thr ? ctx->msg->own_thr->owning_process() : nullptr;
+        const std::string read_path_utf8 = common::ucs2_to_utf8(target_file_path.value());
+        const bool read_contact_diag = is_contact_diag_process(read_own_pr) || is_contact_diag_path(read_path_utf8);
+
+        if (read_contact_diag) {
+            LOG_ERROR(SERVICE_EFSRV, "[FS-DIAG] read section path={} pos={} process={}", read_path_utf8,
+                position, read_own_pr ? read_own_pr->name() : "?");
+        }
+
         if (!check_path_capabilities_pass(target_file_path.value(), ctx->msg->own_thr->owning_process(), epoc::fs::private_comp_access_policy, epoc::fs::sys_read_only_access_policy, epoc::fs::resource_read_only_access_policy)) {
             ctx->complete(epoc::error_permission_denied);
             return;
@@ -1003,8 +1046,18 @@ namespace eka2l1 {
         if (!target_file || !target_file->valid()) {
             // Exist but not a file
             if (io->exist(target_file_path.value())) {
+                if (read_contact_diag) {
+                    LOG_ERROR(SERVICE_EFSRV, "[FS-DIAG] read section FAILED path={} err=bad_name(-8) process={}",
+                        read_path_utf8, read_own_pr ? read_own_pr->name() : "?");
+                }
+
                 ctx->complete(epoc::error_bad_name);
                 return;
+            }
+
+            if (read_contact_diag) {
+                LOG_ERROR(SERVICE_EFSRV, "[FS-DIAG] read section FAILED path={} err=path_not_found(-12) process={}",
+                    read_path_utf8, read_own_pr ? read_own_pr->name() : "?");
             }
 
             ctx->complete(epoc::error_path_not_found);
@@ -1047,6 +1100,14 @@ namespace eka2l1 {
 
         io_system *io = ctx->sys->get_io_system();
 
+        kernel::process *own_pr = ctx->msg->own_thr ? ctx->msg->own_thr->owning_process() : nullptr;
+        const bool contact_diag = is_contact_diag_process(own_pr) || is_contact_diag_path(name_utf8);
+
+        if (contact_diag) {
+            LOG_ERROR(SERVICE_EFSRV, "[FS-DIAG] open request path={} raw_mode=0x{:X} existence={} overwrite={} process={}",
+                name_utf8, open_mode_res.value(), static_cast<int>(existence), overwrite, own_pr ? own_pr->name() : "?");
+        }
+
         {
             auto file_dir = eka2l1::file_directory(*name_res);
 
@@ -1058,11 +1119,26 @@ namespace eka2l1 {
             // to the ROM copy on KErrNotFound, so it dies on a clean drive.
             if (!io->exist(file_dir) && is_process_own_private_dir(ctx->msg->own_thr->owning_process(), file_dir)) {
                 io->create_directories(file_dir);
+
+                if (contact_diag) {
+                    LOG_ERROR(SERVICE_EFSRV, "[FS-DIAG] auto-created own private dir={} process={}",
+                        common::ucs2_to_utf8(file_dir), own_pr ? own_pr->name() : "?");
+                }
             }
 
             // Do a check to return epoc::error_path_not_found
             if (!io->exist(file_dir)) {
                 LOG_TRACE(SERVICE_EFSRV, "Base directory of file {} not found", name_utf8);
+
+                if (is_ecom_diag_path(name_utf8)) {
+                    LOG_ERROR(SERVICE_EFSRV, "[ECOM-DIAG] open FAILED path={} err=path_not_found process={}", name_utf8,
+                        ctx->msg->own_thr ? ctx->msg->own_thr->owning_process()->name() : "?");
+                }
+
+                if (contact_diag) {
+                    LOG_ERROR(SERVICE_EFSRV, "[FS-DIAG] open FAILED path={} dir={} err=path_not_found(-12) process={}",
+                        name_utf8, common::ucs2_to_utf8(file_dir), own_pr ? own_pr->name() : "?");
+                }
 
                 ctx->complete(epoc::error_path_not_found);
                 return;
@@ -1075,6 +1151,11 @@ namespace eka2l1 {
             LOG_ERROR(SERVICE_EFSRV, "Trying to open existing file: {}, while the requirement open mode forbidded this!",
                 name_utf8);
 
+            if (contact_diag) {
+                LOG_ERROR(SERVICE_EFSRV, "[FS-DIAG] open FAILED path={} err=already_exists(-11) process={}", name_utf8,
+                    own_pr ? own_pr->name() : "?");
+            }
+
             ctx->complete(epoc::error_already_exists);
             return;
         }
@@ -1082,6 +1163,16 @@ namespace eka2l1 {
         if (!is_it_avail && (existence == exist_mode_neccessary)) {
             LOG_ERROR(SERVICE_EFSRV, "Trying to open a non-existent file: {} while the open mode requires its availbility!",
                 name_utf8);
+
+            if (is_ecom_diag_path(name_utf8)) {
+                LOG_ERROR(SERVICE_EFSRV, "[ECOM-DIAG] open FAILED path={} err=not_found process={}", name_utf8,
+                    ctx->msg->own_thr ? ctx->msg->own_thr->owning_process()->name() : "?");
+            }
+
+            if (contact_diag) {
+                LOG_ERROR(SERVICE_EFSRV, "[FS-DIAG] open FAILED path={} err=not_found(-2) process={}", name_utf8,
+                    own_pr ? own_pr->name() : "?");
+            }
 
             ctx->complete(epoc::error_not_found);
             return;
@@ -1091,9 +1182,31 @@ namespace eka2l1 {
         int handle = new_node(ctx->sys->get_io_system(), ctx->msg->own_thr, *name_res,
             *open_mode_res, overwrite, temporary);
 
+        const bool diag_path = is_ecom_diag_path(name_utf8);
+
         if (handle <= 0) {
+            if (diag_path) {
+                LOG_ERROR(SERVICE_EFSRV, "[ECOM-DIAG] open FAILED handle=0x{:X} path={} process={}", handle, name_utf8,
+                    ctx->msg->own_thr ? ctx->msg->own_thr->owning_process()->name() : "?");
+            }
+
+            if (contact_diag) {
+                LOG_ERROR(SERVICE_EFSRV, "[FS-DIAG] open FAILED path={} err={} process={}", name_utf8, handle,
+                    own_pr ? own_pr->name() : "?");
+            }
+
             ctx->complete(handle);
             return;
+        }
+
+        if (diag_path) {
+            LOG_ERROR(SERVICE_EFSRV, "[ECOM-DIAG] open ok handle=0x{:X} path={} process={}", handle, name_utf8,
+                ctx->msg->own_thr ? ctx->msg->own_thr->owning_process()->name() : "?");
+        }
+
+        if (contact_diag) {
+            LOG_ERROR(SERVICE_EFSRV, "[FS-DIAG] open ok handle=0x{:X} path={} process={}", handle, name_utf8,
+                own_pr ? own_pr->name() : "?");
         }
 
         LOG_TRACE(SERVICE_EFSRV, "Handle opened: {}", handle);

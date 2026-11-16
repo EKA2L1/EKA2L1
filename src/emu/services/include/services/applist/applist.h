@@ -201,6 +201,7 @@ namespace eka2l1 {
 
         void get_filtered_apps_by_flags(service::ipc_context &ctx);
         void get_next_app(service::ipc_context &ctx);
+        void init_server_applist(service::ipc_context &ctx);
     };
 
     /*! \brief Applist services

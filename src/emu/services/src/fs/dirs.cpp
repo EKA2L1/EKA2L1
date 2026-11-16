@@ -20,6 +20,7 @@
 
 #include <services/fs/fs.h>
 #include <services/fs/std.h>
+#include <services/fs/diag.h>
 
 #include <kernel/kernel.h>
 #include <system/epoc.h>
@@ -64,6 +65,14 @@ namespace eka2l1 {
         dir.value() = get_full_symbian_path(path_relative, dir.value());
         LOG_TRACE(SERVICE_EFSRV, "Opening directory: {}", common::ucs2_to_utf8(*dir));
 
+        kernel::process *dir_own_pr = ctx->msg->own_thr ? ctx->msg->own_thr->owning_process() : nullptr;
+        const bool dir_contact_diag = is_contact_diag_process(dir_own_pr) || is_contact_diag_path(common::ucs2_to_utf8(*dir));
+
+        if (dir_contact_diag) {
+            LOG_ERROR(SERVICE_EFSRV, "[FS-DIAG] open dir path={} process={}", common::ucs2_to_utf8(*dir),
+                dir_own_pr ? dir_own_pr->name() : "?");
+        }
+
         if (!dir || !utype.has_value()) {
             ctx->complete(epoc::error_argument);
             return;
@@ -107,9 +116,19 @@ namespace eka2l1 {
         node->serv = serv;
 
         if (!node->vfs_node) {
+            if (dir_contact_diag) {
+                LOG_ERROR(SERVICE_EFSRV, "[FS-DIAG] open dir FAILED path={} err=path_not_found(-12) process={}",
+                    common::ucs2_to_utf8(*dir), dir_own_pr ? dir_own_pr->name() : "?");
+            }
+
             ctx->complete(epoc::error_path_not_found);
             server<fs_server>()->remove(node);
             return;
+        }
+
+        if (dir_contact_diag) {
+            LOG_ERROR(SERVICE_EFSRV, "[FS-DIAG] open dir ok path={} process={}", common::ucs2_to_utf8(*dir),
+                dir_own_pr ? dir_own_pr->name() : "?");
         }
 
         size_t dir_handle = obj_table_.add(node);
