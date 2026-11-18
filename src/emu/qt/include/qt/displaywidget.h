@@ -35,6 +35,9 @@ private:
     std::array<int, eka2l1::MAX_SYMBIAN_SUPPORTED_POINTERS> active_pointers_;
     void *userdata_;
     std::set<int> pressed_keys_;
+    bool keys_by_position_ = false;
+
+    int key_of(const QKeyEvent *event) const;
 
     void reset_active_pointers();
 
@@ -68,6 +71,10 @@ public:
 
     QPaintEngine *paintEngine() const override {
         return nullptr;
+    }
+
+    void set_keys_by_position(const bool by_position) {
+        keys_by_position_ = by_position;
     }
 
     void keyPressEvent(QKeyEvent *event) override;

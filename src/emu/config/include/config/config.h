@@ -194,6 +194,10 @@ namespace eka2l1::config {
         bool background_image_keep_aspect{ false };
         int screen_scale_ratio{ 100 };
 
+        // Keys read by where they are on the keyboard, as on a US one (Linux), whatever the layout: for a
+        // pad turned into key presses
+        bool keys_by_position{ false };
+
         std::string current_mmc_id;
 
         void serialize(const bool with_bindings = true);

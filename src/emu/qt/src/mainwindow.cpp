@@ -338,6 +338,7 @@ main_window::main_window(QApplication &application, QWidget *parent, eka2l1::des
     displayer_->setVisible(false);
 
     ui_->layout_main->addWidget(displayer_);
+    displayer_->set_keys_by_position(emulator_state_.conf.keys_by_position);
 
     recent_mount_folder_menu_ = new QMenu(this);
 

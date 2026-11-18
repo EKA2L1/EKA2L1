@@ -174,14 +174,39 @@ bool display_widget::cursor_visiblity() {
     return true;
 }
 
+int display_widget::key_of(const QKeyEvent *event) const {
+#if !(defined(WIN32) || defined(__APPLE__) || defined(__HAIKU__))
+    if (keys_by_position_) {
+        // The key of a US keyboard at each Linux key code, for the keys a layout changes
+        static const int us_keys[] = {
+            0, 0, Qt::Key_1, Qt::Key_2, Qt::Key_3, Qt::Key_4, Qt::Key_5, Qt::Key_6, Qt::Key_7, Qt::Key_8,
+            Qt::Key_9, Qt::Key_0, Qt::Key_Minus, Qt::Key_Equal, 0, 0, Qt::Key_Q, Qt::Key_W, Qt::Key_E, Qt::Key_R,
+            Qt::Key_T, Qt::Key_Y, Qt::Key_U, Qt::Key_I, Qt::Key_O, Qt::Key_P, Qt::Key_BracketLeft, Qt::Key_BracketRight, 0, 0,
+            Qt::Key_A, Qt::Key_S, Qt::Key_D, Qt::Key_F, Qt::Key_G, Qt::Key_H, Qt::Key_J, Qt::Key_K, Qt::Key_L, Qt::Key_Semicolon,
+            Qt::Key_Apostrophe, Qt::Key_QuoteLeft, 0, Qt::Key_Backslash, Qt::Key_Z, Qt::Key_X, Qt::Key_C, Qt::Key_V, Qt::Key_B, Qt::Key_N,
+            Qt::Key_M, Qt::Key_Comma, Qt::Key_Period, Qt::Key_Slash
+        };
+
+        // X11 and Wayland key codes are the Linux ones plus 8
+        const quint32 code = event->nativeScanCode();
+        if ((code >= 8) && ((code - 8) < (sizeof(us_keys) / sizeof(us_keys[0]))) && us_keys[code - 8]) {
+            return us_keys[code - 8];
+        }
+    }
+#endif
+
+    return event->key();
+}
+
 void display_widget::keyPressEvent(QKeyEvent *event) {
     if (event->isAutoRepeat()) {
         return;
     }
 
+    const int key = key_of(event);
     if (button_pressed) {
-        pressed_keys_.insert(event->key());
-        button_pressed(userdata_, event->key());
+        pressed_keys_.insert(key);
+        button_pressed(userdata_, key);
     }
 }
 
@@ -190,8 +215,9 @@ void display_widget::keyReleaseEvent(QKeyEvent *event) {
         return;
     }
 
-    if (pressed_keys_.erase(event->key()) && button_released) {
-        button_released(userdata_, event->key());
+    const int key = key_of(event);
+    if (pressed_keys_.erase(key) && button_released) {
+        button_released(userdata_, key);
     }
 }
 
