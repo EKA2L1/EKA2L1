@@ -20,5 +20,5 @@
 #pragma once
 
 namespace eka2l1::common::android {
-    void prepare_audio_record();
+    bool prepare_audio_record();
 }

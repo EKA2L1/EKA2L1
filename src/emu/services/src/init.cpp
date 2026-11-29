@@ -40,6 +40,7 @@
 #include <services/bluetooth/btman.h>
 #include <services/camera/camera.h>
 #include <services/centralrepo/centralrepo.h>
+#include <services/cdl/cdl.h>
 #include <services/comm/comm.h>
 #include <services/domain/domain.h>
 #include <services/drm/helper.h>
@@ -214,6 +215,62 @@ namespace eka2l1::epoc {
         DEFINE_INT_PROP(sys, epoc::SYS_CATEGORY, epoc::SOFTWARE_INSTALL_KEY, 0);
         DEFINE_INT_PROP(sys, epoc::SYS_CATEGORY, epoc::SOFTWARE_LASTEST_UID_INSTALLATION, 0);
 
+        // Published during the native S60 boot sequence. These enum-based
+        // properties use 100 as their defined "uninitialised" value; zero is
+        // outside every public startup-state enum and makes the ROM starter
+        // reject its first transition.
+        for (std::uint32_t key = 0x41; key <= 0x4F; ++key) {
+            property_ptr boot_state = sys->get_kernel_system()->create<service::property>();
+            boot_state->first = 0x101F8766;
+            boot_state->second = key;
+            boot_state->define(service::property_type::int_data, 0);
+            boot_state->set_int(100);
+        }
+
+        // Starter asks SplashScreen to close through this separate startup
+        // property after the active-idle phase is ready. Defining it here
+        // lets the ROM complete the screen's outstanding subscription instead
+        // of having the frontend terminate the process.
+        property_ptr splash_shutdown = sys->get_kernel_system()->create<service::property>();
+        splash_shutdown->first = 0x101F8766;
+        splash_shutdown->second = 0x301;
+        splash_shutdown->define(service::property_type::int_data, 0);
+        splash_shutdown->set_int(100);
+
+        // Avkon's shell and Menu read these state slots while registering their
+        // window groups. They are published by the device's UI bootstrap on a
+        // phone, before either executable runs.
+        DEFINE_INT_PROP(sys, 0x101F8773, 0x10, 0);
+        DEFINE_INT_PROP(sys, 0x10207218, 0x7, 0);
+
+        // SysAp is normally preceded by several device-resident daemons. Its
+        // early boot reads their published integer state; provide their reset
+        // values until those daemons themselves are emulated.
+        static const std::pair<std::uint32_t, std::uint32_t> sysap_boot_props[] = {
+            { 0x101F75B6, 0x100052CD }, { 0x101F75B6, 0x100052CE },
+            { 0x101F75B6, 0x100052D1 }, { 0x101F75B6, 0x100052DB },
+            { 0x101F75B6, 0x100052FF }, { 0x101F75B6, 0x100052FA },
+            { 0x101F8766, 0x32 }, { 0x101F8766, 0x401 },
+            { 0x101F8767, 0x102 }, { 0x101F8767, 0x103 }, { 0x101F8767, 0x104 },
+            { 0x101F8767, 0x106 }, { 0x101F8767, 0x107 }, { 0x101F8767, 0x108 },
+            { 0x101F8767, 0x109 }, { 0x101F8767, 0x110 }, { 0x101F8767, 0x112 },
+            { 0x101F8767, 0x113 }, { 0x101F8767, 0x114 }, { 0x101F8767, 0x115 },
+            { 0x101F8767, 0x116 }, { 0x101F8767, 0x117 }, { 0x101F8767, 0x201 },
+            { 0x101F8767, 0x202 }, { 0x101F8767, 0x203 }, { 0x101F8767, 0x204 },
+            { 0x101F8767, 0x501 }, { 0x101F8EC5, 0x2 }, { 0x102029AC, 0x1 },
+            { 0x10202999, 0x1 }, { 0x10202999, 0x2 }, { 0x10205047, 0x102 },
+            { 0x101F9A0B, 0x1 }, { 0x101F7989, 0x10282FAF },
+            { 0x101F8771, 0x3 }, { 0x101F97B2, 0x2 },
+            { 0x101F877C, 0x8 }, { 0x101F84EB, 0x1 }
+        };
+        for (const auto &[category, key] : sysap_boot_props) {
+            property_ptr state = sys->get_kernel_system()->create<service::property>();
+            state->first = category;
+            state->second = key;
+            state->define(service::property_type::int_data, 0);
+            state->set_int(0);
+        }
+
         // Published by the secure backup engine on a real device. Clients that watch the
         // backup state (File manager's backup engine for one) read it while constructing and
         // leave with KErrNotFound if it was never defined, taking the whole app down.
@@ -322,16 +379,47 @@ namespace eka2l1 {
                 CREATE_SERVER(sys, drm_helper_server);
 
             // These needed to be HLEd
+            // The ROM's APSEXE, AknCap, HWRM and SystemAgent processes
+            // publish the same public services. They must own them during a
+            // handset boot; otherwise native clients silently connect to the
+            // HLE implementation instead of their ROM peer.
+            const bool native_phone_boot = cfg->native_phone_boot;
             CREATE_SERVER(sys, applist_server);
-            CREATE_SERVER(sys, oom_ui_app_server);
+            // The ROM shell uses CDL to enumerate active-idle layout plug-ins.
+            // Keep this compatibility implementation for handset boots; the
+            // native CdlServer varies between ROMs and is absent on some
+            // packages.
+            if (native_phone_boot) {
+                CREATE_SERVER(sys, cdl_server);
+            }
+            // A complete S60 startup brings up AknCapServer itself. Its server
+            // name is the same one used by the app-launch HLE below, so
+            // pre-registering the HLE makes the ROM server fail its
+            // RServer2::Create and prevents Active Standby from loading.
+            if (!native_phone_boot) {
+                CREATE_SERVER(sys, oom_ui_app_server);
+            }
+            // The host owns lighting, vibration and power state. The ROM HWRM
+            // worker busy-waits when those hardware backends are unavailable,
+            // so preserve the existing HLE hardware service during phone boot.
             CREATE_SERVER(sys, hwrm_server);
             if (!sys->get_kernel_system()->is_eka1()) {
                 CREATE_SERVER(sys, haptics_server);
             }
-            CREATE_SERVER(sys, view_server);
+            if (!native_phone_boot) {
+                // EikSrv creates the native view server with its application
+                // starter callback. An existing HLE instance makes that
+                // initialization fail with KErrAlreadyExists.
+                CREATE_SERVER(sys, view_server);
+            }
             CREATE_SERVER(sys, remcon_server);
             CREATE_SERVER(sys, etel_server);
-            CREATE_SERVER(sys, notifier_server);
+            if (!native_phone_boot) {
+                // EikSrv starts !Notifier from its idle callback. Reserving the
+                // name here makes that callback leave with KErrAlreadyExists
+                // and opens a modal system-error dialog during native boot.
+                CREATE_SERVER(sys, notifier_server);
+            }
             CREATE_SERVER(sys, msv_server);
 
             CREATE_SERVER(sys, sensor_server);
@@ -348,14 +436,28 @@ namespace eka2l1 {
             CREATE_SERVER(sys, socket_server);
 
             CREATE_SERVER(sys, comm_server);
+            if (native_phone_boot) {
+                // StartC32 waits on this property even when the socket and
+                // serial services already exist. Their HLE backends are ready
+                // here; advertise ECoreComponentsStarted (rscommon.h), without
+                // claiming the ROM's complete CPM configuration has run.
+                DEFINE_INT_PROP_D(sys, 0x101F75B6, 0x102045DD, 10);
+            }
             CREATE_SERVER(sys, bt_server);
             CREATE_SERVER(sys, btman_server);
+            // Accessory state is host hardware. Keep this server in-process
+            // during a ROM phone boot: the S60v3 AccServer ASY proxy repeatedly
+            // self-signals while no physical accessory backend is present and
+            // starves the ROM UI startup threads.
             CREATE_SERVER(sys, accessory_server);
 
-            // Not really sure about this one
-            CREATE_SERVER(sys, keysound_server);
-
-            CREATE_SERVER(sys, eikappui_server);
+            if (!native_phone_boot) {
+                // EikSrv launches its own KeySoundServer during a native phone
+                // boot. Pre-registering the HLE makes LaunchServer return
+                // KErrAlreadyExists and aborts CEikServAppUi::ConstructL.
+                CREATE_SERVER(sys, keysound_server);
+                CREATE_SERVER(sys, eikappui_server);
+            }
             // The AknIconServer HLE renders icons itself (lunasvg / mbm) instead of the guest
             // ROM server. It exists to work around N95-class S60v3 FP1 ROMs, whose guest icon
             // server rasterises scalable NVG menu icons through software OpenVG -- the emulator
@@ -370,11 +472,21 @@ namespace eka2l1 {
             }
             CREATE_SERVER(sys, akn_skin_server);
 
-            CREATE_SERVER(sys, system_agent_server);
+            if (!native_phone_boot) {
+                CREATE_SERVER(sys, system_agent_server);
+            }
             CREATE_SERVER(sys, unipertar_server);
 
             if (sys->get_symbian_version_use() >= epocver::epoc95) {
                 CREATE_SERVER(sys, timezone_server);
+            }
+
+            // S60 3rd FP2's ROM System Starter already uses the Domain
+            // Manager to drive its boot-resource states. Starting this
+            // service only at 9.5 leaves a 5320's SysStart waiting forever
+            // before it can parse Starter_Arm.rsc.
+            if (sys->get_symbian_version_use() >= epocver::epoc93fp2) {
+                CREATE_SERVER(sys, dm_domain_server);
             }
 
             if (sys->get_symbian_version_use() <= epocver::eka2) {
@@ -383,7 +495,6 @@ namespace eka2l1 {
             } else {
                 CREATE_SERVER(sys, goom_monitor_server);
                 CREATE_SERVER(sys, alf_streamer_server);
-                CREATE_SERVER(sys, dm_domain_server);
 
                 // MMF server family
                 {

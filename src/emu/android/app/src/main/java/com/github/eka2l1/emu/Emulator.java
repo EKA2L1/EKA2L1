@@ -60,7 +60,10 @@ import com.github.eka2l1.applist.AppItem;
 import com.github.eka2l1.settings.AppDataStore;
 import com.github.eka2l1.util.FileUtils;
 
+import java.io.BufferedReader;
 import java.io.File;
+import java.io.FileReader;
+import java.io.FileWriter;
 import java.io.IOException;
 import java.io.InputStream;
 import java.util.ArrayList;
@@ -110,6 +113,7 @@ public class Emulator {
 
     @SuppressLint("StaticFieldLeak")
     private static Context context;
+    private static boolean phoneSessionActive;
     private static boolean vibrationEnabled;
     private static Vibrator vibrator;
     private static WifiManager.MulticastLock multicastLock;
@@ -755,12 +759,18 @@ public class Emulator {
     }
 
     @SuppressLint("unused")
-    public static void prepareAudioRecord() throws InterruptedException {
-        if (ActivityCompat.checkSelfPermission(context, Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED) {
-            if (context instanceof EmulatorActivity) {
-                ((EmulatorActivity) context).requestPermissionsAndWait(new String[] { Manifest.permission.RECORD_AUDIO });
-            }
+    public static boolean prepareAudioRecord() {
+        if (ActivityCompat.checkSelfPermission(context, Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED) {
+            return true;
         }
+        if (context instanceof EmulatorActivity && !isPhoneBootConfigured()) {
+            // Never block the emulator's OS thread on an Android permission dialog.
+            // Phone boot does not need the microphone, so do not cover the shell
+            // with a permission prompt there. In normal mode the user can grant it
+            // and the next input stream open will use the mic.
+            ((EmulatorActivity) context).requestPermissionsNoWait(new String[] { Manifest.permission.RECORD_AUDIO });
+        }
+        return false;
     }
 
     @SuppressLint("unused")
@@ -781,6 +791,83 @@ public class Emulator {
         return init;
     }
 
+    public static boolean isPhoneSessionActive() {
+        return phoneSessionActive;
+    }
+
+    public static void setPhoneSessionActive(boolean active) {
+        phoneSessionActive = active;
+    }
+
+    public static void clearPhoneBootConfigured() {
+        if (isPhoneBootConfigured()) {
+            setPhoneBootConfigured(false);
+        }
+    }
+
+    /**
+     * The native phone boot flag is persisted in config.yml because it must be
+     * known before the first set_device(): service registration happens during
+     * that reset and the ROM shell owns the UI service names.
+     */
+    public static boolean isPhoneBootConfigured() {
+        File config = new File(emulatorDir, "config.yml");
+        if (!config.isFile()) {
+            return false;
+        }
+        boolean enabled = false;
+        boolean entryPhone = false;
+        try (BufferedReader reader = new BufferedReader(new FileReader(config))) {
+            String line;
+            while ((line = reader.readLine()) != null) {
+                line = line.trim();
+                if (line.startsWith("boot-startup-sequence:")) {
+                    enabled = line.substring(line.indexOf(':') + 1).trim().equalsIgnoreCase("true");
+                } else if (line.startsWith("boot-startup-entry:")) {
+                    entryPhone = line.substring(line.indexOf(':') + 1).trim().equalsIgnoreCase("phone");
+                }
+            }
+        } catch (IOException e) {
+            return false;
+        }
+        return enabled && entryPhone;
+    }
+
+    public static void setPhoneBootConfigured(boolean enabled) {
+        File config = new File(emulatorDir, "config.yml");
+        StringBuilder content = new StringBuilder();
+        boolean sawSequence = false;
+        boolean sawEntry = false;
+        if (config.isFile()) {
+            try (BufferedReader reader = new BufferedReader(new FileReader(config))) {
+                String line;
+                while ((line = reader.readLine()) != null) {
+                    String trimmed = line.trim();
+                    if (trimmed.startsWith("boot-startup-sequence:")) {
+                        line = "boot-startup-sequence: " + (enabled ? "true" : "false");
+                        sawSequence = true;
+                    } else if (trimmed.startsWith("boot-startup-entry:")) {
+                        line = "boot-startup-entry: " + (enabled ? "phone" : "sysstart.exe");
+                        sawEntry = true;
+                    }
+                    content.append(line).append('\n');
+                }
+            } catch (IOException e) {
+                return;
+            }
+        }
+        if (!sawSequence) {
+            content.append("boot-startup-sequence: ").append(enabled ? "true" : "false").append('\n');
+        }
+        if (!sawEntry) {
+            content.append("boot-startup-entry: ").append(enabled ? "phone" : "sysstart.exe").append('\n');
+        }
+        try (FileWriter writer = new FileWriter(config, false)) {
+            writer.write(content.toString());
+        } catch (IOException ignored) {
+        }
+    }
+
     private static native void setDirectory(String path);
 
     private static native boolean startNative(int debugControlPort);
@@ -788,6 +875,8 @@ public class Emulator {
     private static native String[] getApps();
 
     public static native void launchApp(int uid);
+
+    public static native void bootPhone();
 
     public static native void surfaceChanged(Surface surface, int width, int height);
 

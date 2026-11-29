@@ -396,7 +396,11 @@ namespace eka2l1 {
                 // Error level on purpose: the default log preset pins Service.Track at
                 // error, so a warning here is invisible in exactly the situation it
                 // exists for -- a guest wedged on an opcode nobody implemented.
-                LOG_ERROR(SERVICE_TRACK, "Unimplemented IPC call: 0x{:x} for server: {}", func, obj_name);
+                kernel::thread *client_thr = process_msg->own_thr;
+                kernel::process *client_pr = client_thr ? client_thr->owning_process() : nullptr;
+
+                LOG_ERROR(SERVICE_TRACK, "Unimplemented IPC call: 0x{:x} for server: {}, client_thread={}, client_process={}",
+                    func, obj_name, client_thr ? client_thr->name() : "?", client_pr ? client_pr->name() : "?");
 
                 // A real server always completes the message. Dropping it wedges the
                 // client for good: a synchronous SendReceive never returns, and an

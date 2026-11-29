@@ -170,6 +170,48 @@ namespace eka2l1::loader {
         }
         }
 
+        // MIF v3 does not store a separate index array. Its offset points straight
+        // at the first entry, and each entry header gives its own total size. The
+        // old parser read the first entry header as if it were an index table, so
+        // every v3 container (the FP2 avkon2/skin MIFs included) resolved garbage
+        // offsets. Walk the entries and build the index ourselves.
+        if (header_.version == 3) {
+            idxs_.clear();
+
+            std::size_t entry_offset = static_cast<std::size_t>(header_.offset);
+            if (entry_offset < sizeof(mif_header_v3)) {
+                return false;
+            }
+
+            while (entry_offset + sizeof(mif_icon_header) <= stream_->size()) {
+                mif_icon_header entry_header;
+                if (stream_->read(entry_offset, &entry_header, sizeof(entry_header)) != sizeof(entry_header)) {
+                    return false;
+                }
+
+                if ((entry_header.uid != 0x34232342) && (entry_header.uid != 0x34232343)) {
+                    break;
+                }
+
+                if ((entry_header.data_offset < static_cast<std::int32_t>(sizeof(mif_icon_header)))
+                    || (entry_header.data_length < 0)) {
+                    break;
+                }
+
+                const std::size_t entry_size = static_cast<std::size_t>(entry_header.data_offset)
+                    + static_cast<std::size_t>(entry_header.data_length);
+
+                if ((entry_size == 0) || (entry_offset + entry_size > stream_->size())) {
+                    break;
+                }
+
+                idxs_.push_back({ static_cast<int>(entry_offset), static_cast<int>(entry_size) });
+                entry_offset += entry_size;
+            }
+
+            return !idxs_.empty();
+        }
+
         // Now, read indexes
         idxs_.resize(header_.array_len);
         stream_->read(header_.offset, &idxs_[0], sizeof(mif_index) * header_.array_len);

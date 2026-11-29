@@ -138,6 +138,13 @@ namespace eka2l1::config {
         bool enable_srv_sa{ true };
         bool enable_srv_drm{ true };
 
+        // Set by a frontend before set_device(). Full ROM startup owns the UI
+        // services that the normal app-launch path receives from HLE.
+        // Deliberately transient: it describes the current session, not a
+        // persisted user preference.
+        bool native_phone_boot{ false };
+        bool boot_fast_handoff{ false };
+
         bool fbs_enable_compression_queue{ false };
         bool enable_btrace{ false };
 
@@ -155,6 +162,13 @@ namespace eka2l1::config {
         bool ui_new_style{ true };
         bool svg_icon_cache_reset{ false };
         bool report_mmfdev_underflow{ false };
+        // Exploration-only: run the ROM's own boot sequence (startup.exe) after the device is
+        // ready, so the S60 UI stack can be observed. Off by default; the normal boot path is
+        // byte-for-byte the same when it stays off.
+        bool boot_startup_sequence{ false };
+        // Which ROM executable the exploration starts. Kept configurable because the real boot
+        // entry on a given ROM is an open question the exploration answers with logs.
+        std::string boot_startup_entry{ "startup.exe" };
         bool disable_display_content_scale { false };
         bool enable_hw_gles1 { true };
         bool hide_system_apps { true };

@@ -28,6 +28,7 @@
 #include <array>
 #include <atomic>
 #include <map>
+#include <unordered_map>
 #include <memory>
 #include <mutex>
 #include <optional>
@@ -325,6 +326,7 @@ namespace eka2l1 {
     class io_system {
     private:
         std::map<filesystem_id, file_system_inst> filesystems;
+        std::unordered_map<std::u16string, std::u16string> file_overrides;
         std::mutex access_lock;
 
         std::atomic<filesystem_id> id_counter;
@@ -407,6 +409,10 @@ namespace eka2l1 {
         * \returns Null if the file doesn't exist or can't be open with given mode.
         */
         std::unique_ptr<file> open_file(std::u16string vir_path, int mode);
+
+        /*! rief Serve a different host file when the guest opens vir_path. */
+        void set_file_override(const std::u16string &vir_path, const std::u16string &host_path);
+        void clear_file_override(const std::u16string &vir_path);
 
         /*! \brief Open the directory in guest.
         */

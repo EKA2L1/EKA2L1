@@ -9,6 +9,7 @@
     <string name="packages">Packages</string>
     <string name="devices">Devices</string>
     <string name="switch_devices">Switch devices</string>
+    <string name="start_phone_system">Start phone system</string>
     <string name="profiles">Profiles</string>
     <string name="processing">Processing...</string>
     <string name="completed">Completed!</string>

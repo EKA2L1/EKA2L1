@@ -35,6 +35,7 @@
 #include <common/common.h>
 #include <kernel/kernel.h>
 #include <loader/rsc.h>
+#include <loader/mbm.h>
 #include <system/epoc.h>
 #include <utils/apacmd.h>
 #include <utils/bafl.h>
@@ -341,20 +342,25 @@ namespace eka2l1 {
             ideal_lang, land_drive);
 
         if (localised_path.empty()) {
-            return true;
+            // Localised resources are optional. Dropping the registration here
+            // made every app whose _reg.rsc has no matching localised .rsc
+            // disappear from AppArc (including several Settings sub-apps).
+            const std::lock_guard<std::mutex> guard(list_access_mut_);
+            return commit_registry(regs, std::move(reg));
         }
 
         f = io->open_file(localised_path, READ_MODE | BIN_MODE);
-
         dat = read_rsc_from_file(f, reg.localised_info_rsc_id, true, nullptr);
 
-        common::ro_buf_stream localised_app_info_resource_stream(&dat[0], dat.size());
+        if (!dat.empty()) {
+            common::ro_buf_stream localised_app_info_resource_stream(&dat[0], dat.size());
 
-        // Read localised info
-        // Ignore result
-        if (localised_app_info_resource_stream.valid()) {
-            read_localised_registration_info(reinterpret_cast<common::ro_stream *>(&localised_app_info_resource_stream),
-                reg, land_drive);
+            // Read localised info
+            // Ignore result
+            if (localised_app_info_resource_stream.valid()) {
+                read_localised_registration_info(reinterpret_cast<common::ro_stream *>(&localised_app_info_resource_stream),
+                    reg, land_drive);
+            }
         }
 
         LOG_INFO(SERVICE_APPLIST, "Found app: {}, uid: 0x{:X}",
@@ -416,6 +422,8 @@ namespace eka2l1 {
     static const char16_t *NEWARCH_REG_FILE_SEARCH_WILDCARD16 = u"*.r??";
 
     void applist_server::on_drive_change(void *userdata, drive_number drv, drive_action act) {
+        const std::lock_guard<std::mutex> rescan_guard(rescan_mut_);
+
         io_system *io = reinterpret_cast<io_system *>(userdata);
         std::atomic_bool modified = false;
 
@@ -451,7 +459,12 @@ namespace eka2l1 {
 
         case drive_action_unmount:
             avail_drives_ &= ~(1 << (drv - drive_a));
-            remove_registries_on_drive(drv);
+
+            {
+                const std::lock_guard<std::mutex> guard(list_access_mut_);
+                remove_registries_on_drive(drv);
+            }
+
             modified = true;
 
             break;
@@ -461,6 +474,7 @@ namespace eka2l1 {
         }
 
         if (modified) {
+            const std::lock_guard<std::mutex> guard(list_access_mut_);
             sort_registry_list();
         }
     }
@@ -507,6 +521,10 @@ namespace eka2l1 {
     }
 
     bool applist_server::rescan_registries(eka2l1::io_system *io) {
+        // A guest IPC and the frontend app list can both reach init() at boot, and a drive
+        // change can rescan later. Two overlapping rescans used to rewrite regs concurrently.
+        const std::lock_guard<std::mutex> rescan_guard(rescan_mut_);
+
         LOG_INFO(SERVICE_APPLIST, "Loading app registries");
 
         std::atomic_bool global_modified = false;
@@ -522,11 +540,16 @@ namespace eka2l1 {
         }
 
         // Delete entries that no longer exist...
-        std::size_t prev = regs.size();
+        std::size_t prev = 0;
 
-        common::erase_elements(regs, [io](const apa_app_registry &reg) {
-            return !io->exist(reg.rsc_path);
-        });
+        {
+            const std::lock_guard<std::mutex> guard(list_access_mut_);
+            prev = regs.size();
+
+            common::erase_elements(regs, [io](const apa_app_registry &reg) {
+                return !io->exist(reg.rsc_path);
+            });
+        }
 
         if (prev != regs.size()) {
             global_modified = true;
@@ -569,6 +592,7 @@ namespace eka2l1 {
         load_registry_task.wait();
 
         if (global_modified) {
+            const std::lock_guard<std::mutex> guard(list_access_mut_);
             sort_registry_list();
         }
 
@@ -600,6 +624,12 @@ namespace eka2l1 {
         server::connect(ctx);
     }
 
+    void applist_server::ensure_inited() {
+        std::call_once(init_once_, [this]() {
+            init();
+        });
+    }
+
     void applist_server::init() {
         fbsserv = reinterpret_cast<fbs_server *>(kern->get_by_name<service::server>(
             epoc::get_fbs_server_name_by_epocver(kern->get_epoc_version())));
@@ -609,30 +639,33 @@ namespace eka2l1 {
 
         rescan_registries(sys->get_io_system());
 
+        config::state *conf = kern->get_config();
+
+        // The registry scan is the first point where every icon container is
+        // known. In phone mode decode the missing colour/mask pairs now, while
+        // Startup is still covering the screen, instead of letting Menu stall
+        // on a separate decode for each tile.
+        if (conf && conf->boot_startup_sequence && (conf->boot_startup_entry == "phone")) {
+            const std::size_t prepared_icons = preload_guest_icons_impl();
+            if (prepared_icons != 0) {
+                LOG_INFO(SERVICE_APPLIST, "Preloaded {} app icon pairs before first Menu request", prepared_icons);
+            }
+        }
+
         flags |= AL_INITED;
     }
 
-    std::vector<apa_app_registry> &applist_server::get_registerations() {
-        if (!(flags & AL_INITED)) {
-            // Initialize
-            init();
-        }
+    std::vector<apa_app_registry> applist_server::get_registerations() {
+        ensure_inited();
 
         const std::lock_guard<std::mutex> guard(list_access_mut_);
         return regs;
     }
 
     apa_app_registry *applist_server::get_registration(const std::uint32_t uid) {
-        std::unique_lock<std::mutex> guard(list_access_mut_);
+        ensure_inited();
 
-        if (!(flags & AL_INITED)) {
-            guard.unlock();
-
-            // Initialize
-            init();
-
-            guard.lock();
-        }
+        const std::lock_guard<std::mutex> guard(list_access_mut_);
 
         auto result = std::lower_bound(regs.begin(), regs.end(), uid, [](const apa_app_registry &lhs, const std::uint32_t rhs) {
             return lhs.mandatory_info.uid < rhs;
@@ -686,6 +719,27 @@ namespace eka2l1 {
         ctx.complete(0);
     }
 
+    void applist_server::get_app_type(service::ipc_context &ctx) {
+        const std::optional<epoc::uid> app_uid = ctx.get_argument_value<epoc::uid>(0);
+        if (!app_uid) {
+            ctx.complete(epoc::error_argument);
+            return;
+        }
+
+        apa_app_registry *reg = get_registration(*app_uid);
+        if (!reg) {
+            ctx.complete(epoc::error_not_found);
+            return;
+        }
+
+        // Native applications have type 0. The HLE does not register non-native
+        // AppArc types, so report 0 instead of KErrNotSupported. Menu queries this
+        // for every entry while constructing its icon grid; an error aborts the
+        // population and leaves the default (puzzle) icons.
+        ctx.write_data_to_descriptor_argument<epoc::uid>(1, epoc::uid{ 0 });
+        ctx.complete(epoc::error_none);
+    }
+
     void applist_server::app_count(service::ipc_context &ctx) {
         // Apparc answers with the count as the completion code, and leaves control panel
         // items out of the application list.
@@ -737,7 +791,6 @@ namespace eka2l1 {
         }
 
         epoc::filename fname_des(reg->icon_file_path);
-
         ctx.write_data_to_descriptor_argument<epoc::filename>(1, fname_des);
         ctx.complete(epoc::error_none);
     }
@@ -746,6 +799,82 @@ namespace eka2l1 {
         std::uint32_t bmp_handle;
         std::uint32_t mask_bmp_handle;
     };
+
+    bool applist_server::ensure_guest_icons(apa_app_registry &reg) {
+        if (reg.app_icons.size() >= 2 && reg.app_icons[0].bmp_ && reg.app_icons[1].bmp_)
+            return true;
+        if (!fbsserv)
+            return false;
+
+        config::state *conf = kern->get_config();
+        auto host = get_host_icon(reg, conf ? add_path(conf->storage, "cache/icons") : std::string());
+        if (!host || host->size.x <= 0 || host->size.y <= 0) {
+            return false;
+        }
+
+        const std::size_t pixels = static_cast<std::size_t>(host->size.x) * host->size.y;
+        std::vector<std::uint8_t> colour(pixels * 4);
+        std::vector<std::uint8_t> mask(pixels);
+        for (std::size_t i = 0; i < pixels; i++) {
+            const std::uint8_t *src = host->pixels.data() + i * 4;
+            const std::uint8_t a = src[3];
+            const auto unpremultiply = [a](std::uint8_t v) -> std::uint8_t {
+                return (a == 0) ? 0 : static_cast<std::uint8_t>(std::min<int>(255, (v * 255 + a / 2) / a));
+            };
+            std::uint8_t *dst = colour.data() + i * 4;
+            dst[0] = unpremultiply(src[2]);
+            dst[1] = unpremultiply(src[1]);
+            dst[2] = unpremultiply(src[0]);
+            dst[3] = 255;
+            mask[i] = a;
+        }
+
+        fbs_bitmap_data_info colour_info;
+        colour_info.size_ = host->size;
+        colour_info.dpm_ = epoc::display_mode::color16mu;
+        colour_info.data_ = colour.data();
+        colour_info.data_size_ = colour.size();
+        fbsbitmap *colour_bitmap = fbsserv->create_bitmap(colour_info, true, false, false);
+
+        fbs_bitmap_data_info mask_info;
+        mask_info.size_ = host->size;
+        mask_info.dpm_ = epoc::display_mode::gray256;
+        mask_info.data_ = mask.data();
+        mask_info.data_size_ = mask.size();
+        fbsbitmap *mask_bitmap = fbsserv->create_bitmap(mask_info, true, false, false);
+        if (!colour_bitmap || !mask_bitmap)
+            return false;
+
+        reg.app_icons.clear();
+        reg.app_icons.resize(2);
+        reg.app_icons[0].number_ = 0;
+        reg.app_icons[0].bmp_ = colour_bitmap;
+        reg.app_icons[0].bmp_rom_addr_ = 0;
+        reg.app_icons[1].number_ = 0;
+        reg.app_icons[1].bmp_ = mask_bitmap;
+        reg.app_icons[1].bmp_rom_addr_ = 0;
+        return true;
+    }
+
+    std::size_t applist_server::preload_guest_icons() {
+        ensure_inited();
+        return preload_guest_icons_impl();
+    }
+
+    std::size_t applist_server::preload_guest_icons_impl() {
+        std::size_t prepared = 0;
+        const std::lock_guard<std::mutex> guard(list_access_mut_);
+        for (auto &reg : regs) {
+            if (reg.app_icons.size() < 2 || !reg.app_icons[0].bmp_ || !reg.app_icons[1].bmp_) {
+                if (ensure_guest_icons(reg))
+                    ++prepared;
+            }
+
+
+        }
+
+        return prepared;
+    }
 
     void applist_server::get_app_icon(service::ipc_context &ctx) {
         std::optional<epoc::uid> app_uid = ctx.get_argument_value<epoc::uid>(0);
@@ -775,7 +904,14 @@ namespace eka2l1 {
             return;
         }
 
-        if (reg->app_icons.size() == 0) {
+
+        if (reg->app_icons.size() < 2) {
+            // Registration icons can be absent for MIF-only apps; publish a decoded
+            // colour/mask pair through FBS instead of letting Menu use its placeholder.
+            ensure_guest_icons(*reg);
+        }
+
+        if (reg->app_icons.size() < 2) {
             // Usually it must have 1
             ctx.complete(epoc::error_not_supported);
             return;
@@ -821,7 +957,11 @@ namespace eka2l1 {
             return;
         }
 
-        if (reg->app_icons.size() == 0) {
+        if (reg->app_icons.size() < 2) {
+            ensure_guest_icons(*reg);
+        }
+
+        if (reg->app_icons.size() < 2) {
             ctx.complete(epoc::error_not_supported);
             return;
         }
@@ -1458,6 +1598,10 @@ namespace eka2l1 {
             }
         } else if (llevel == APA_LEGACY_LEVEL_TRANSITION) {
             switch (ctx->msg->function) {
+            case applist_request_get_app_type:
+                server<applist_server>()->get_app_type(*ctx);
+                break;
+
             case applist_request_trans_app_info:
                 server<applist_server>()->get_app_info(*ctx);
                 break;
@@ -1482,12 +1626,39 @@ namespace eka2l1 {
                 server<applist_server>()->launch_app(*ctx, false);
                 break;
 
+            case applist_request_notify_on_data_mapping_change:
+                // Newarch opcode used by FP2 Menu even though the session level is
+                // classified as transition. Keep it pending like the real server.
+                break;
+
+            case applist_request_cancel_request_notify_on_data_mapping_change:
+                ctx->complete(epoc::error_cancel);
+                break;
+
+            case applist_request_set_notify:
+                // Hold the async change notification; the list is static here.
+                break;
+            case applist_request_cancel_notify:
+                ctx->complete(epoc::error_none);
+                break;
+
+            case applist_request_register_non_native_app_type:
+            case applist_request_deregister_non_native_app_type:
+                // WidgetRegistry probes this during Menu construction. No non-native
+                // app type is registered in this HLE, so acknowledge the no-op.
+                ctx->complete(epoc::error_none);
+                break;
+
             default:
                 reply_unsupported_opcode(ctx);
                 break;
             }
         } else {
             switch (ctx->msg->function) {
+            case applist_request_get_app_type:
+                server<applist_server>()->get_app_type(*ctx);
+                break;
+
             case applist_request_get_default_screen_number:
                 server<applist_server>()->default_screen_number(*ctx);
                 break;
@@ -1530,6 +1701,28 @@ namespace eka2l1 {
 
             case applist_request_preferred_buf_size:
                 server<applist_server>()->get_preferred_buf_size(*ctx);
+                break;
+
+            case applist_request_notify_on_data_mapping_change:
+                // Data mapping never changes in this emulator. Leave the async
+                // notification pending instead of returning immediately (an
+                // immediate completion makes Menu treat the list as changed and
+                // abort its icon population).
+                break;
+
+            case applist_request_cancel_request_notify_on_data_mapping_change:
+                ctx->complete(epoc::error_cancel);
+                break;
+
+            case applist_request_set_notify:
+                break;
+            case applist_request_cancel_notify:
+                ctx->complete(epoc::error_none);
+                break;
+
+            case applist_request_register_non_native_app_type:
+            case applist_request_deregister_non_native_app_type:
+                ctx->complete(epoc::error_none);
                 break;
 
             case applist_request_app_for_document:

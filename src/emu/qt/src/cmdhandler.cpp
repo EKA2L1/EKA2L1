@@ -260,7 +260,7 @@ bool app_specifier_option_handler(eka2l1::common::arg_parser *parser, void *user
         }
 
         // Load with name
-        std::vector<apa_app_registry> &regs = svr->get_registerations();
+        std::vector<apa_app_registry> regs = svr->get_registerations();
 
         for (auto &reg : regs) {
             if (common::ucs2_to_utf8(reg.mandatory_info.long_caption.to_std_string(nullptr))
@@ -306,7 +306,7 @@ bool list_app_option_handler(eka2l1::common::arg_parser *parser, void *userdata,
         return false;
     }
 
-    std::vector<apa_app_registry> &regs = svr->get_registerations();
+    std::vector<apa_app_registry> regs = svr->get_registerations();
 
     // The caption and the UID are the two forms --run accepts.
     for (std::size_t i = 0; i < regs.size(); i++) {

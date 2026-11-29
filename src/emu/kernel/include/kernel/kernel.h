@@ -644,6 +644,31 @@ namespace eka2l1 {
             return codesegs_;
         }
 
+        /**
+         * \brief Walk the IPC message pool and hand every in-flight (delivered or
+         *        accepted, not yet completed) message to the callback.
+         *
+         * Debug aid: a guest thread stuck forever in User::WaitForRequest usually
+         * means a server received a message and never completed it - this names
+         * the server, opcode and sender.
+         */
+        template <typename F>
+        void for_each_inflight_ipc_message(F callback) {
+            for (auto &msg : msgs_) {
+                // Session and synchronous IPC slots are retained for reuse
+                // after completion. Their historical status/function fields
+                // are intentionally left intact, so ref_count is the source
+                // of truth for whether an exchange is still in flight.
+                if (!msg || (msg->ref_count == 0)) {
+                    continue;
+                }
+
+                if ((msg->msg_status == ipc_message_status::delivered) || (msg->msg_status == ipc_message_status::accepted)) {
+                    callback(msg.get());
+                }
+            }
+        }
+
         /*! \brief Get kernel object by handle
         */
         template <typename T>

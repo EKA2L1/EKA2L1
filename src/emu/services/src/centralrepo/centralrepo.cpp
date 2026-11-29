@@ -797,6 +797,7 @@ namespace eka2l1 {
         REGISTER_IPC(central_repo_server, redirect_msg_to_session, cen_rep_get_int, "CenRep::GetInt");
         REGISTER_IPC(central_repo_server, redirect_msg_to_session, cen_rep_get_real, "CenRep::GetReal");
         REGISTER_IPC(central_repo_server, redirect_msg_to_session, cen_rep_get_string, "CenRep::GetString");
+        REGISTER_IPC(central_repo_server, redirect_msg_to_session, cen_rep_get_meta, "CenRep::GetMeta");
         REGISTER_IPC(central_repo_server, redirect_msg_to_session, cen_rep_notify_req_check, "CenRep::NofReqCheck");
         REGISTER_IPC(central_repo_server, redirect_msg_to_session, cen_rep_find_eq_int, "CenRep::FindEqInt");
         REGISTER_IPC(central_repo_server, redirect_msg_to_session, cen_rep_find_neq_int, "CenRep::FindNeqInt");
@@ -808,6 +809,9 @@ namespace eka2l1 {
         REGISTER_IPC(central_repo_server, redirect_msg_to_session, cen_rep_notify_cancel_all, "CenRep::NofCancelAll");
         REGISTER_IPC(central_repo_server, redirect_msg_to_session, cen_rep_transaction_start, "CenRep::TransactionStart");
         REGISTER_IPC(central_repo_server, redirect_msg_to_session, cen_rep_transaction_cancel, "CenRep::TransactionCancel");
+        REGISTER_IPC(central_repo_server, redirect_msg_to_session, cen_rep_transaction_commit, "CenRep::TransactionCommit");
+        REGISTER_IPC(central_repo_server, redirect_msg_to_session, cen_rep_transaction_state, "CenRep::TransactionState");
+        REGISTER_IPC(central_repo_server, redirect_msg_to_session, cen_rep_transaction_fail, "CenRep::TransactionFail");
     }
 
     // 9.1 sessions own one repository and have no subsession id.
@@ -1139,6 +1143,21 @@ namespace eka2l1 {
             get_value(ctx);
             break;
 
+        case cen_rep_get_meta: {
+            const std::optional<std::uint32_t> key = ctx->get_argument_value<std::uint32_t>(0);
+            if (!key || !attach_repo) {
+                ctx->complete(epoc::error_argument);
+                break;
+            }
+
+            central_repo_entry *entry = get_entry(*key, 0);
+            const std::uint32_t meta = entry ? entry->metadata_val
+                                             : attach_repo->get_default_meta_for_new_key(*key);
+            ctx->write_data_to_descriptor_argument<std::uint32_t>(1, meta);
+            ctx->complete(epoc::error_none);
+            break;
+        }
+
         case cen_rep_set_int:
         case cen_rep_set_string:
         case cen_rep_set_real:
@@ -1168,12 +1187,30 @@ namespace eka2l1 {
             cancel_transaction(ctx);
             break;
 
+        case cen_rep_transaction_commit:
+            commit_transaction(ctx);
+            break;
+
+        case cen_rep_transaction_state: {
+            // No transaction tracking: report state 0 (no failure). Leaving
+            // these opcodes unanswered hangs synchronous clients.
+            const std::int32_t state = 0;
+            ctx->write_data_to_descriptor_argument<std::int32_t>(0, state);
+            ctx->complete(epoc::error_none);
+            break;
+        }
+
+        case cen_rep_transaction_fail:
+            ctx->complete(epoc::error_none);
+            break;
+
         case cen_rep_get_find_res:
             get_find_result(ctx);
             break;
 
         default: {
             LOG_ERROR(SERVICE_CENREP, "Unhandled message opcode for cenrep 0x{:X}", ctx->msg->function);
+            ctx->complete(epoc::error_none);
             break;
         }
         }

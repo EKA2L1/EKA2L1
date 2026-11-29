@@ -105,13 +105,13 @@ namespace eka2l1::mem {
 
         if (mul_chunk->is_local && mul_chunk->own_process_ != this) {
             return false;
-        } else {
-            // Already attach it
-            return true;
         }
 
-        if (std::find(attached_.begin(), attached_.end(), mul_chunk) == attached_.end()) {
-            return false;
+        if (mul_chunk->own_process_ == this ||
+            std::find(attached_.begin(), attached_.end(), mul_chunk) != attached_.end()) {
+            // The owner already has the mapping, and a second open by the same
+            // process must not duplicate its attachment record.
+            return true;
         }
 
         attached_.push_back(mul_chunk);

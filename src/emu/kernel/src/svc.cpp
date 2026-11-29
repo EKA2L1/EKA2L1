@@ -769,6 +769,24 @@ namespace eka2l1::epoc {
     /********************************************/
     /* IPC */
     /*******************************************/
+    BRIDGE_FUNC(void, message_construct_from_ptr, std::int32_t msg_handle, service::message2 *msg_to_construct) {
+        ipc_msg_ptr msg = kern->get_msg(msg_handle);
+
+        if (!msg || !msg_to_construct) {
+            return;
+        }
+
+        msg_to_construct->ipc_msg_handle = msg->id;
+        msg_to_construct->function = msg->function;
+        for (std::size_t i = 0; i < 4; ++i) {
+            msg_to_construct->args[i] = (msg->function == -2) ? 0 : msg->args.args[i];
+        }
+        msg_to_construct->spare1 = 0;
+        msg_to_construct->session_ptr = msg->session_ptr_lle;
+        // RMessageU2 copies only the first 32 bytes. The user-side flags and
+        // spare3 are not part of the executive's reconstructed message.
+    }
+
     BRIDGE_FUNC(void, message_construct, std::int32_t msg_handle, service::message2 *msg_to_construct) {
         ipc_msg_ptr msg = kern->get_msg(msg_handle);
 
@@ -796,6 +814,10 @@ namespace eka2l1::epoc {
     BRIDGE_FUNC(void, message_complete, std::int32_t msg_handle, std::int32_t val) {
         ipc_msg_ptr msg = kern->get_msg(msg_handle);
 
+        if (!msg || !msg->own_thr) {
+            return;
+        }
+
         if (msg->request_sts) {
             epoc::request_status *status = msg->request_sts.get(msg->own_thr->owning_process());
 
@@ -817,6 +839,11 @@ namespace eka2l1::epoc {
 
     BRIDGE_FUNC(void, message_complete_handle, std::int32_t msg_handle, std::int32_t handle) {
         ipc_msg_ptr msg = kern->get_msg(msg_handle);
+
+        if (!msg || !msg->own_thr) {
+            return;
+        }
+
         std::uint32_t dup_handle = kern->mirror(msg->own_thr, handle, kernel::owner_type::thread);
 
         if (dup_handle == kernel::INVALID_HANDLE) {
@@ -843,6 +870,10 @@ namespace eka2l1::epoc {
 
         ipc_msg_ptr msg = kern->get_msg(h);
 
+        if (!msg || !msg->own_thr) {
+            return;
+        }
+
         std::string exit_category = "None";
         kernel::process *pr = kern->crr_process();
 
@@ -860,7 +891,7 @@ namespace eka2l1::epoc {
 
         ipc_msg_ptr msg = kern->get_msg(h);
 
-        if (!msg) {
+        if (!msg || !msg->own_thr) {
             return epoc::error_bad_handle;
         }
 
@@ -887,7 +918,7 @@ namespace eka2l1::epoc {
 
         ipc_msg_ptr msg = kern->get_msg(h);
 
-        if (!msg) {
+        if (!msg || !msg->own_thr) {
             return epoc::error_bad_handle;
         }
 
@@ -977,7 +1008,7 @@ namespace eka2l1::epoc {
         ipc_copy_info *info_host = info.get(crr_process);
         ipc_msg_ptr msg = kern->get_msg(h);
 
-        if (!msg) {
+        if (!msg || !msg->own_thr) {
             return epoc::error_bad_handle;
         }
 
@@ -999,49 +1030,6 @@ namespace eka2l1::epoc {
 
         const std::int32_t result = do_ipc_manipulation(kern, msg->own_thr, param_ptr_host, *info_host, start_offset);
 
-        // Diagnostic: dump what ecomserver writes back into the client descriptors (the plugin
-        // implementation list), so a missing implementation can be told from a client-side bug.
-        {
-            const std::string caller_name = crr_process ? crr_process->name() : "";
-            std::string lowered = caller_name;
-            std::transform(lowered.begin(), lowered.end(), lowered.begin(),
-                [](unsigned char c) { return static_cast<char>(::tolower(c)); });
-
-            if (lowered.rfind("ecomserver", 0) == 0) {
-                const bool is_read = !(info_host->flags & IPC_DIR_WRITE);
-                const std::uint8_t *dump_ptr = info_host->target_ptr.get(crr_process);
-                const std::uint32_t dump_cap = is_read ? 16 : 32;
-                std::uint32_t dump_size = is_read ? static_cast<std::uint32_t>(std::max<std::int32_t>(result, 0))
-                                                  : std::min<std::uint32_t>(info_host->target_length, dump_cap);
-                dump_size = std::min<std::uint32_t>(dump_size, dump_cap);
-
-                std::string hex;
-                std::string words;
-                char buf[16];
-
-                if (dump_ptr && dump_size) {
-                    for (std::uint32_t i = 0; i < dump_size; i++) {
-                        std::snprintf(buf, sizeof(buf), "%02X", dump_ptr[i]);
-                        hex += buf;
-                        if ((i & 3) == 3) {
-                            hex += ' ';
-                        }
-                    }
-
-                    for (std::uint32_t i = 0; i + 4 <= dump_size; i += 4) {
-                        std::uint32_t word = 0;
-                        std::memcpy(&word, dump_ptr + i, 4);
-                        std::snprintf(buf, sizeof(buf), " %X", word);
-                        words += buf;
-                    }
-                }
-
-                LOG_ERROR(KERNEL, "[ECOM-IPC] copy {} param={} dir={} offset={} ret={} hex=[{}] u32:{} client={}",
-                    (result < 0) ? "failed" : "ok", param, is_read ? "READ" : "WRITE", start_offset, result, hex, words,
-                    msg->own_thr ? msg->own_thr->owning_process()->name() : "?");
-            }
-        }
-
         msg->unref();
 
         return result;
@@ -1058,7 +1046,7 @@ namespace eka2l1::epoc {
         ipc_copy_info *info_host = info.get(crr_process);
         ipc_msg_ptr msg = kern->get_msg(h);
 
-        if (!msg) {
+        if (!msg || !msg->own_thr) {
             return epoc::error_bad_handle;
         }
 
@@ -1108,7 +1096,7 @@ namespace eka2l1::epoc {
     BRIDGE_FUNC(std::int32_t, message_client, kernel::handle h, kernel::owner_type owner) {
         eka2l1::ipc_msg_ptr msg = kern->get_msg(h);
 
-        if (!msg) {
+        if (!msg || !msg->own_thr) {
             return epoc::error_bad_handle;
         }
 
@@ -1120,7 +1108,7 @@ namespace eka2l1::epoc {
         const std::int32_t index, kernel::owner_type owner) {
         eka2l1::ipc_msg_ptr msg = kern->get_msg(h);
 
-        if (!msg) {
+        if (!msg || !msg->own_thr) {
             return epoc::error_bad_handle;
         }
 
@@ -1172,8 +1160,8 @@ namespace eka2l1::epoc {
         epoc::security_info *sec_info = info.get(kern->crr_process());
         eka2l1::ipc_msg_ptr msg = kern->get_msg(h);
 
-        if (!msg) {
-            LOG_ERROR(KERNEL, "Thread handle invalid 0x{:x}", h);
+        if (!msg || !msg->own_thr) {
+            LOG_ERROR(KERNEL, "Message handle invalid or owner already gone: 0x{:x}", h);
             return;
         }
 
@@ -1437,69 +1425,14 @@ namespace eka2l1::epoc {
     BRIDGE_FUNC(eka2l1::ptr<void>, leave_start) {
         kernel::thread *thr = kern->crr_thread();
         const std::int32_t leave_code = static_cast<std::int32_t>(kern->get_cpu()->get_reg(0));
-        const address caller = kern->get_cpu()->get_pc();
 
-        // Elevated from TRACE: whether the search domain lookup leaves before reaching ECom's IPC
-        // is the difference between "server returned nothing" and "client gave up locally".
-        const address leave_lr = kern->get_cpu()->get_reg(14);
-
-        LOG_ERROR(KERNEL, "[LEAVE] start code={} thread={} process={} depth={} pc=0x{:X} ({}) lr=0x{:X} ({})", leave_code,
-            thr ? thr->name() : "?", kern->crr_process() ? kern->crr_process()->name() : "?", thr->get_leave_depth(), caller,
-            kern->get_lib_manager()->describe_code_address(caller, kern->crr_process()), leave_lr,
-            kern->get_lib_manager()->describe_code_address(leave_lr, kern->crr_process()));
-
-        // For the search application and the contacts server: the leave is raised inside euser's Leave
-        // wrapper, so the module that asked for it is only visible as a return address further up the
-        // guest stack. CNTSRV (10003A73) is included because its Leave(-12) is what starves the
-        // Contacts plugin of its data model.
-        {
-            std::string process_lower = kern->crr_process() ? kern->crr_process()->name() : "";
-            std::transform(process_lower.begin(), process_lower.end(), process_lower.begin(),
-                [](unsigned char c) { return static_cast<char>(::tolower(c)); });
-
-            const bool is_cntsrv = kern->crr_process()
-                && (std::get<2>(kern->crr_process()->get_uid_type()) == 0x10003A73);
-
-            if (process_lower.rfind("search", 0) == 0 || process_lower.rfind("activesearch", 0) == 0
-                || process_lower.rfind("cntsrv", 0) == 0 || is_cntsrv) {
-                const address sp = kern->get_cpu()->get_reg(13);
-                LOG_ERROR(KERNEL, "[LEAVE] ctx sp=0x{:X} r1=0x{:X} r2=0x{:X} r3=0x{:X}", sp,
-                    kern->get_cpu()->get_reg(1), kern->get_cpu()->get_reg(2), kern->get_cpu()->get_reg(3));
-
-                std::uint32_t stack_words[96] = { 0 };
-                std::uint32_t *stack_ptr = reinterpret_cast<std::uint32_t *>(
-                    kern->crr_process()->get_ptr_on_addr_space(sp));
-
-                if (stack_ptr) {
-                    std::memcpy(stack_words, stack_ptr, sizeof(stack_words));
-                }
-
-                for (int line = 0; line < 12; line++) {
-                    LOG_ERROR(KERNEL, "[LEAVE] stack+0x{:02X}: 0x{:X} 0x{:X} 0x{:X} 0x{:X} 0x{:X} 0x{:X} 0x{:X} 0x{:X}",
-                        line * 32, stack_words[line * 8 + 0], stack_words[line * 8 + 1], stack_words[line * 8 + 2],
-                        stack_words[line * 8 + 3], stack_words[line * 8 + 4], stack_words[line * 8 + 5],
-                        stack_words[line * 8 + 6], stack_words[line * 8 + 7]);
-                }
-
-                for (int i = 0; i < 96; i++) {
-                    const std::uint32_t candidate = stack_words[i];
-
-                    if (!candidate) {
-                        continue;
-                    }
-
-                    const std::string module = kern->get_lib_manager()->describe_code_address(candidate,
-                        kern->crr_process());
-
-                    if (!module.empty() && (module.find("unknown") == std::string::npos)) {
-                        LOG_ERROR(KERNEL, "[LEAVE] stack+0x{:02X} word[{}]=0x{:X} -> {}", i * 4, i, candidate, module);
-                    }
-                }
-            }
-        }
+        // Keep the leave path cheap: the previous diagnostic walked 96 guest
+        // stack words and resolved every candidate to a module on each leave,
+        // which made S60 transitions stutter badly. Use TRACE only.
+        LOG_TRACE(KERNEL, "[LEAVE] start code={} thread={} depth={}", leave_code,
+            thr ? thr->name() : "?", thr ? thr->get_leave_depth() : -1);
 
         thr->increase_leave_depth();
-
         return current_local_data(kern)->trap_handler;
     }
 
@@ -1511,8 +1444,8 @@ namespace eka2l1::epoc {
             LOG_CRITICAL(KERNEL, "Invalid leave, leave depth is negative!");
         }
 
-        LOG_ERROR(KERNEL, "[LEAVE] end thread={} process={} depth={}", thr ? thr->name() : "?",
-            kern->crr_process() ? kern->crr_process()->name() : "?", thr->get_leave_depth());
+        LOG_TRACE(KERNEL, "[LEAVE] end thread={} depth={}", thr ? thr->name() : "?",
+            thr ? thr->get_leave_depth() : -1);
     }
 
     BRIDGE_FUNC(std::int32_t, debug_mask) {
@@ -2337,6 +2270,21 @@ namespace eka2l1::epoc {
         path_to_fill->assign(kern->crr_process(), common::ucs2_to_utf8(lib_filename));
     }
 
+    BRIDGE_FUNC(void, library_type, kernel::handle h, eka2l1::ptr<epoc::uid_type> uid_type) {
+        kernel::library *lib = kern->get<kernel::library>(h);
+        auto *type = uid_type.get(kern->crr_process());
+
+        if (!lib || !type) {
+            return;
+        }
+
+        const auto types_of_codeseg = lib->get_codeseg()->get_uids();
+
+        type->uid1 = std::get<0>(types_of_codeseg);
+        type->uid2 = std::get<1>(types_of_codeseg);
+        type->uid3 = std::get<2>(types_of_codeseg);
+    }
+
     BRIDGE_FUNC(void, library_type_eka1, epoc::uid_type *type, kernel::handle h) {
         kernel::library *lib = kern->get<kernel::library>(h);
 
@@ -2724,6 +2672,10 @@ namespace eka2l1::epoc {
             return epoc::error_not_found;
         }
 
+        if (prop->get_data_type() != service::property_type::int_data) {
+            return epoc::error_argument;
+        }
+
         std::int32_t *val_ptr = value.get(kern->crr_process());
         *val_ptr = prop->get_int();
 
@@ -2740,25 +2692,7 @@ namespace eka2l1::epoc {
             return epoc::error_not_found;
         }
 
-        std::uint8_t *data_ptr = data.get(crr_pr);
-        auto data_vec = prop->get_bin();
-
-        const std::size_t size_to_copy = std::min<std::size_t>(data_vec.size(), datlength);
-        std::int32_t return_code = epoc::error_none;
-
-        if (data_vec.size() > datlength) {
-            // The given buffer can't hold ours.
-            return_code = epoc::error_overflow;
-        }
-
-        // Whether the buffer is too small, we still have to either copy truncated or full data.
-        std::copy(data_vec.begin(), data_vec.begin() + size_to_copy, data.get(kern->crr_process()));
-
-        if (return_code != epoc::error_none) {
-            return return_code;
-        }
-
-        return static_cast<std::int32_t>(data_vec.size());
+        return prop->read_bin(data.get(crr_pr), datlength);
     }
 
     BRIDGE_FUNC(std::int32_t, property_attach, std::int32_t cage, std::int32_t val, epoc::owner_type owner) {
@@ -2931,28 +2865,7 @@ namespace eka2l1::epoc {
             return epoc::error_not_found;
         }
 
-        std::vector<uint8_t> dat = prop->get_property_object()->get_bin();
-
-        if (dat.size() == 0) {
-            return epoc::error_argument;
-        }
-
-        const std::size_t size_to_copy = std::min<std::size_t>(dat.size(), buffer_size);
-        std::int32_t return_code = epoc::error_none;
-
-        if (dat.size() > buffer_size) {
-            // The given buffer can't hold ours.
-            return_code = epoc::error_overflow;
-        }
-
-        // Whether the buffer is too small, we still have to either copy truncated or full data.
-        std::copy(dat.begin(), dat.begin() + size_to_copy, buffer_ptr_guest.get(kern->crr_process()));
-
-        if (return_code != epoc::error_none) {
-            return return_code;
-        }
-
-        return static_cast<std::int32_t>(dat.size());
+        return prop->get_property_object()->read_bin(buffer_ptr_guest.get(kern->crr_process()), buffer_size);
     }
 
     BRIDGE_FUNC(std::int32_t, property_find_set_int, std::int32_t cage, std::int32_t key, std::int32_t value) {
@@ -6564,6 +6477,10 @@ namespace eka2l1::epoc {
         BRIDGE_REGISTER(0x4D, dll_tls),
         BRIDGE_REGISTER(0x4E, hal_function),
         BRIDGE_REGISTER(0x51, process_command_line_length),
+        // Some S60 3.2 ROM components use the 9.4 slot for this otherwise
+        // unchanged executive call. Keep the 9.3 slot and accept that ABI
+        // compatible alias so SysAp can read its launch command line.
+        BRIDGE_REGISTER(0x52, process_command_line_length),
         BRIDGE_REGISTER(0x54, clear_inactivity_time),
         BRIDGE_REGISTER(0x55, debug_print),
         BRIDGE_REGISTER(0x59, exception_handler),
@@ -6571,6 +6488,7 @@ namespace eka2l1::epoc {
         BRIDGE_REGISTER(0x5D, is_exception_handled),
         BRIDGE_REGISTER(0x5E, process_get_memory_info),
         BRIDGE_REGISTER(0x5F, library_get_memory_info),
+        BRIDGE_REGISTER(0x62, library_type),
         BRIDGE_REGISTER(0x63, process_type),
         BRIDGE_REGISTER(0x65, chunk_top),
         BRIDGE_REGISTER(0x67, thread_create),
@@ -6620,6 +6538,7 @@ namespace eka2l1::epoc {
         BRIDGE_REGISTER(0xA7, message_ipc_copy),
         BRIDGE_REGISTER(0xA8, message_client),
         BRIDGE_REGISTER(0xAA, message_construct),
+        BRIDGE_REGISTER(0xAA, message_construct_from_ptr),
         BRIDGE_REGISTER(0xAB, message_kill),
         BRIDGE_REGISTER(0xAC, message_open_handle),
         BRIDGE_REGISTER(0xAD, process_security_info),

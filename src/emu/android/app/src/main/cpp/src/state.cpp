@@ -116,6 +116,21 @@ namespace eka2l1::android {
 
         // Start to read the configs
         conf.deserialize();
+
+        // The native shell owns the UI services that the normal app-launch
+        // path receives from HLE. Decide this before the first set_device(),
+        // because service registration happens during that reset.
+        conf.native_phone_boot = conf.boot_startup_sequence && (conf.boot_startup_entry == "phone");
+
+        // A fresh Android profile defaults to the trace preset, and even an
+        // info filter floods logcat with per-IPC/FS lines during the native
+        // shell boot. That formatting and I/O is visible as stutter in the
+        // S60 UI. Keep warnings/errors for phone boot unless the user asked
+        // for extensive logging explicitly.
+        if (conf.native_phone_boot && !conf.extensive_logging) {
+            conf.log_filter = "*:warn Service.EFsrv:off Service.Cenrep:off Kernel:Warn Service.Track:error";
+        }
+
         if (log::filterings) {
             log::filterings->parse_filter_string(conf.log_filter);
         }

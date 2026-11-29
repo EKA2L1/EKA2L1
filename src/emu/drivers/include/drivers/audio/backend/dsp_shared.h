@@ -128,7 +128,7 @@ namespace eka2l1::drivers {
         std::uint64_t position() override;
         
         bool is_recording() const override {
-            return stream_->is_recording();
+            return stream_ && stream_->is_recording();
         }
  
         virtual void get_supported_formats(std::vector<four_cc> &cc_list) override {

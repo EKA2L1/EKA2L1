@@ -47,7 +47,9 @@
 
 #include <array>
 #include <atomic>
+#include <chrono>
 #include <fstream>
+#include <set>
 #include <string>
 #include <vector>
 
@@ -56,6 +58,10 @@
 #include <gdbstub/gdbstub.h>
 
 #include <kernel/kernel.h>
+#include <kernel/process.h>
+#include <kernel/property.h>
+#include <kernel/server.h>
+#include <kernel/thread.h>
 #include <mem/mem.h>
 #include <mem/ptr.h>
 
@@ -69,6 +75,9 @@
 #include <loader/rom.h>
 #include <package/manager.h>
 #include <services/init.h>
+#include <utils/dll.h>
+#include <utils/err.h>
+#include <utils/reqsts.h>
 #include <vfs/vfs.h>
 
 #include <cpu/arm_factory.h>
@@ -163,6 +172,29 @@ namespace eka2l1 {
 
         std::atomic<bool> exit = false;
         std::atomic<bool> paused = false;
+
+        // Exploration-only state (config::state::boot_startup_sequence). Set back to false on
+        // every device reset so a switch to another device explores again.
+        bool boot_sequence_attempted_ = false;
+        std::uint64_t boot_sequence_last_heartbeat_ = 0;
+
+        // Native S60 phone-shell boot. The ROM components are staged instead of
+        // starting the broken startup adaptation chain all at once.
+        bool phone_boot_active_ = false;
+        std::size_t phone_boot_component_index_ = 0;
+        std::chrono::steady_clock::time_point phone_boot_next_component_;
+        std::chrono::steady_clock::time_point phone_boot_plan_ready_;
+        bool phone_boot_plan_ready_set_ = false;
+        bool phone_visible_regions_forced_ = false;
+        bool phone_starter_handshake_released_ = false;
+        bool phone_startup_handoff_done_ = false;
+        bool phone_splash_dismissed_ = false;
+        bool phone_icons_prewarmed_ = false;
+        std::chrono::steady_clock::time_point phone_startup_handoff_next_;
+        std::chrono::steady_clock::time_point phone_native_ipc_next_;
+        std::chrono::steady_clock::time_point phone_oom_park_next_;
+        kernel::process *phone_boot_parent_ = nullptr;
+        std::set<std::uint32_t> phone_native_ipc_deferred_;
 
         std::unordered_map<uint32_t, hal_instance> hals_;
 
@@ -606,6 +638,13 @@ namespace eka2l1 {
         void mount_device_drives();
         bool mount_device_drive(const drive_number drv);
         void bootstrap_guest_databases();
+        void maybe_start_boot_sequence();
+        void start_phone_boot();
+        void service_phone_boot();
+        void advance_phone_boot_plan();
+        void release_stuck_phone_starter_handshake();
+        void bridge_phone_native_ipc();
+        int finish_phone_startup();
         std::string get_device_drive_path(const drive_number drv);
         bool remount_device_drives();
         zip_mount_error mount_game_zip(drive_number drv, const drive_media media, const std::string &zip_path, const std::uint32_t attrib = io_attrib_none, progress_changed_callback progress_cb = nullptr, cancel_requested_callback cancel_cb = nullptr);
@@ -753,6 +792,33 @@ namespace eka2l1 {
 
         if (paused) {
             return 1;
+        }
+
+        // The exploration entry is started from the first loop iteration: by then every frontend
+        // has mounted Z: (the ROM) and the device drives, so the boot executable can be resolved.
+        if (!boot_sequence_attempted_) {
+            boot_sequence_attempted_ = true;
+            maybe_start_boot_sequence();
+        }
+
+        service_phone_boot();
+
+        // Exploration-only heartbeat: says whether the OS thread is still running the guest or
+        // stuck inside a host call. Silence from this line means the loop itself stopped, which is
+        // a different blocker from "the guest spins without issuing any service call".
+        if (conf_->boot_startup_sequence && !conf_->native_phone_boot) {
+            const std::uint64_t now_ms = std::chrono::duration_cast<std::chrono::milliseconds>(
+                std::chrono::steady_clock::now().time_since_epoch()).count();
+
+            if (now_ms - boot_sequence_last_heartbeat_ >= 5000) {
+                boot_sequence_last_heartbeat_ = now_ms;
+
+                kernel::thread *crr = kern_->crr_thread();
+                kernel::process *crr_pr = crr ? crr->owning_process() : nullptr;
+
+                LOG_ERROR(SYSTEM, "[BOOTEXP] heartbeat current_thread={} current_process={}",
+                    crr ? crr->name() : "none", crr_pr ? crr_pr->name() : "none");
+            }
         }
 
         if (dispatcher_) {
@@ -937,6 +1003,657 @@ namespace eka2l1 {
             LOG_INFO(SYSTEM, "Preinstalled guest database {} from {} ({} bytes)",
                 common::ucs2_to_utf8(db.guest_path), template_path, content.size());
         }
+    }
+
+    namespace {
+        static bool start_phone_boot_component(eka2l1::kernel_system *kern, const std::u16string &path,
+            eka2l1::kernel::process *parent) {
+            if (eka2l1::filename(path, true) == u"telephonyaudioroutingserver.dll") {
+                // This ROM service is a DLL-hosted thread, normally started by
+                // the handset audio adaptation. Export 1 is its native thread
+                // function; it installs its scheduler, creates the server and
+                // rendezvouses. Its constructor uses RThread().Name() as the
+                // server name.
+                if (kern->get_by_name<eka2l1::service::server>("telephonyaudioroutingserver")) return true;
+                if (!parent) return false;
+                auto *segment = kern->get_lib_manager()->load(path);
+                if (!segment) return false;
+                segment->attach(parent);
+                segment->attached_report(parent);
+                segment->unmark();
+                const auto exports = segment->get_export_table(parent);
+                if (exports.empty() || !exports[0]) return false;
+                auto *thread = kern->create<eka2l1::kernel::thread>(kern->get_memory_system(), kern->get_ntimer(),
+                    parent, eka2l1::kernel::access_type::local_access, "telephonyaudioroutingserver",
+                    exports[0], 0x8000, 0x1000, 0x100000, false);
+                if (!thread) return false;
+                thread->set_priority(eka2l1::kernel::thread_priority::priority_absolute_foreground_normal);
+                thread->resume();
+                return true;
+            }
+            for (const auto &process_obj : kern->get_process_list()) {
+                const auto *process = reinterpret_cast<const eka2l1::kernel::process *>(process_obj.get());
+                if ((process->get_exit_type() == eka2l1::kernel::entity_exit_type::pending)
+                    && (eka2l1::common::compare_ignore_case(process->get_exe_path(), path) == 0)) {
+                    return true;
+                }
+            }
+
+            eka2l1::kernel::process *process = kern->spawn_new_process(path, u"");
+            if (!process) {
+                return false;
+            }
+            if (parent) {
+                parent->add_child_process(process);
+            }
+            return process->run();
+        }
+
+        // Keep the plan in one place so native ROM startup remains deterministic.
+        static constexpr std::array<std::u16string_view, 18> PHONE_BOOT_PLAN = {
+            u"z:\\sys\\bin\\ecomserver.exe",
+            u"z:\\sys\\bin\\apsexe.exe", u"z:\\sys\\bin\\ailaunch.exe",
+            u"z:\\sys\\bin\\telephonyaudioroutingserver.dll",
+            // S60v3 uses phone.exe; S60v5 (5800) names the equivalent shell
+            // phoneui.exe. Keeping both candidates lets the ROM decide by presence.
+            u"z:\\sys\\bin\\phoneserver.exe",
+            u"z:\\sys\\bin\\phone.exe", u"z:\\sys\\bin\\phoneui.exe",
+            u"z:\\sys\\bin\\akniconsrv.exe",
+            u"z:\\sys\\bin\\akncapserver.exe",
+            u"z:\\sys\\bin\\mediatorserver.exe", u"z:\\sys\\bin\\randsvr.exe",
+            u"z:\\sys\\bin\\splashscreen.exe", u"z:\\sys\\bin\\sysagt2svr.exe",
+            u"z:\\sys\\bin\\eshell.exe", u"z:\\sys\\bin\\startup.exe",
+            u"z:\\sys\\bin\\sysap.exe",
+            // 5320 carries menu2.exe while 5800 carries menu3.exe.
+            u"z:\\sys\\bin\\menu2.exe", u"z:\\sys\\bin\\menu3.exe"
+        };
+
+        static bool phone_boot_plan_complete(const std::size_t index) {
+            return index >= PHONE_BOOT_PLAN.size();
+        }
+    }
+
+    void system_impl::start_phone_boot() {
+        phone_native_ipc_deferred_.clear();
+
+        if (!kern_) {
+            return;
+        }
+
+        // AknCapServer owns the active-idle plug-in. Record an actual exit while
+        // bringing up the ROM shell, since an early exit otherwise resembles a
+        // benign wait in the browser log.
+        kern_->register_process_exit_callback([](eka2l1::kernel::process *process) {
+            if (!process) {
+                return;
+            }
+            const std::string raw_name = eka2l1::common::lowercase_string(process->raw_name());
+            if ((raw_name.find("akncap") == std::string::npos) && (raw_name.find("sysap") == std::string::npos)
+                && (raw_name.find("startup") == std::string::npos) && (raw_name.find("menu") == std::string::npos)
+                && (raw_name.find("phone") == std::string::npos)
+                && (raw_name.find("standby") == std::string::npos)
+                && (raw_name.find("home screen") == std::string::npos)
+                && (raw_name.find("ailaunch") == std::string::npos)) {
+                return;
+            }
+            if (auto primary = process->get_primary_thread()) {
+                const auto &regs = primary->get_thread_context().cpu_registers;
+                LOG_WARN(SYSTEM, "[phone] shell exit context pc=0x{:08X} lr=0x{:08X}", regs[15], regs[14]);
+            }
+            LOG_WARN(SYSTEM, "[phone] ROM shell process exited: name={} type={} reason={} category={}",
+                process->name(), static_cast<int>(process->get_exit_type()), process->get_exit_reason(),
+                eka2l1::common::ucs2_to_utf8(process->get_exit_category()));
+        });
+
+        if (phone_boot_active_) {
+            LOG_INFO(SYSTEM, "[phone] ROM startup process is already running");
+            return;
+        }
+
+        // Start the ROM's EStart process before the compatibility boot plan.
+        static const std::u16string estart_path = u"z:\\sys\\bin\\estart.exe";
+        if (!io_->exist(estart_path)) {
+            LOG_ERROR(SYSTEM, "[phone] ROM does not contain {}", eka2l1::common::ucs2_to_utf8(estart_path));
+            return;
+        }
+
+        for (const auto &process_obj : kern_->get_process_list()) {
+            const eka2l1::kernel::process *process =
+                reinterpret_cast<const eka2l1::kernel::process *>(process_obj.get());
+            if ((process->get_exit_type() == eka2l1::kernel::entity_exit_type::pending)
+                && (eka2l1::common::compare_ignore_case(
+                        eka2l1::filename(process->get_exe_path(), true), u"estart.exe") == 0)) {
+                LOG_INFO(SYSTEM, "[phone] ROM startup process is already running");
+                return;
+            }
+        }
+
+        eka2l1::kernel::process *estart = kern_->spawn_new_process(estart_path, u"");
+        if (!estart) {
+            LOG_ERROR(SYSTEM, "[phone] Could not create ROM startup process");
+            return;
+        }
+
+        estart->logon([](eka2l1::kernel::process *process) {
+            LOG_WARN(SYSTEM, "[phone] ROM startup exited: name={} type={} reason={} category={}",
+                process->name(), static_cast<int>(process->get_exit_type()), process->get_exit_reason(),
+                eka2l1::common::ucs2_to_utf8(process->get_exit_category()));
+        });
+
+        phone_boot_active_ = true;
+        phone_boot_plan_ready_set_ = false;
+        phone_starter_handshake_released_ = false;
+        phone_startup_handoff_done_ = false;
+        phone_splash_dismissed_ = false;
+        phone_icons_prewarmed_ = false;
+        phone_startup_handoff_next_ = std::chrono::steady_clock::now();
+        phone_native_ipc_next_ = std::chrono::steady_clock::now();
+        phone_oom_park_next_ = std::chrono::steady_clock::now();
+        phone_visible_regions_forced_ = false;
+
+        if (!estart->run()) {
+            LOG_ERROR(SYSTEM, "[phone] Could not run ROM startup process");
+            phone_boot_active_ = false;
+            return;
+        }
+
+        // Start System Starter as EStart's child, exactly like the web frontend
+        // does. SysStart publishes the ROM's startup states and hands control to
+        // Startup; without it the country/language/time first-use dialogs never
+        // run. Keep it at low priority so it waits for the staged services
+        // instead of monopolising the scheduler.
+        static const std::u16string sysstart_path = u"z:\\sys\\bin\\sysstart.exe";
+        eka2l1::kernel::process *sysstart = kern_->spawn_new_process(sysstart_path, u"");
+        if (!sysstart) {
+            LOG_ERROR(SYSTEM, "[phone] Could not create ROM System Starter");
+            phone_boot_active_ = false;
+            return;
+        }
+
+        sysstart->set_priority(eka2l1::kernel::process_priority::low);
+        estart->add_child_process(sysstart);
+        if (!sysstart->run()) {
+            LOG_ERROR(SYSTEM, "[phone] Could not run ROM System Starter");
+            phone_boot_active_ = false;
+            return;
+        }
+
+        phone_boot_component_index_ = 0;
+        phone_boot_next_component_ = std::chrono::steady_clock::now();
+        phone_boot_parent_ = sysstart;
+
+        LOG_INFO(SYSTEM, "[phone] Started ROM boot sequence: {}", eka2l1::common::ucs2_to_utf8(estart_path));
+    }
+
+    void system_impl::advance_phone_boot_plan() {
+        if (!phone_boot_active_ || !kern_ || phone_boot_plan_complete(phone_boot_component_index_)) {
+            return;
+        }
+
+        const auto now = std::chrono::steady_clock::now();
+        if (now < phone_boot_next_component_) {
+            return;
+        }
+
+        // Decode every registration that has no AIF icon before Menu starts
+        // asking for them one by one. All such bitmap pairs then already exist
+        // in FBS, so the function grid paints as a batch instead of popping in
+        // icon after icon on a cold boot.
+        if ((phone_boot_component_index_ == 16) && !phone_icons_prewarmed_) {
+            phone_icons_prewarmed_ = true;
+            if (auto *applist = kern_->get_by_name<applist_server>(
+                    eka2l1::get_app_list_server_name_by_epocver(kern_->get_epoc_version()))) {
+                const auto started = std::chrono::steady_clock::now();
+                const std::size_t prepared = applist->preload_guest_icons();
+                LOG_INFO(SYSTEM, "[phone] preloaded {} app icon pairs in {} ms", prepared,
+                    std::chrono::duration_cast<std::chrono::milliseconds>(
+                        std::chrono::steady_clock::now() - started).count());
+            }
+        }
+
+        const std::u16string component(PHONE_BOOT_PLAN[phone_boot_component_index_]);
+        if (!start_phone_boot_component(kern_.get(), component, phone_boot_parent_)) {
+            LOG_WARN(SYSTEM, "[phone] ROM boot component did not start: {}",
+                eka2l1::common::ucs2_to_utf8(component));
+        } else {
+            LOG_INFO(SYSTEM, "[phone] ROM boot component started: {}",
+                eka2l1::common::ucs2_to_utf8(component));
+        }
+
+        ++phone_boot_component_index_;
+        // Let the server execute one guest scheduling slice and publish its name
+        // before launching the next dependent component.
+        phone_boot_next_component_ = now + std::chrono::milliseconds(400);
+        if (phone_boot_plan_complete(phone_boot_component_index_) && !phone_boot_plan_ready_set_) {
+            phone_boot_plan_ready_ = now;
+            phone_boot_plan_ready_set_ = true;
+            LOG_INFO(SYSTEM, "[phone] ROM boot launch plan complete");
+        }
+    }
+
+    void system_impl::bridge_phone_native_ipc() {
+        if (!phone_boot_active_ || !kern_) {
+            return;
+        }
+
+        // Compatibility bridge for selected requests observed pending on the
+        // ROM's native startup services. Use the emulator's loader operations
+        // and normal request-status/reference accounting.
+        int completed = 0;
+        kern_->for_each_inflight_ipc_message([&](eka2l1::ipc_msg *msg) {
+            if (!msg || !msg->own_thr || !msg->request_sts) {
+                return;
+            }
+
+            eka2l1::service::server *target = msg->msg_session ? msg->msg_session->get_server() : nullptr;
+            const std::string target_name = target ? target->name() : std::string();
+            const bool is_native_loader = (target_name == "!Loader") && (!target || !target->is_hle());
+            const bool is_native_domain = (target_name == "!DmDomainServer") && (!target || !target->is_hle());
+            const bool is_estart = msg->own_thr && msg->own_thr->owning_process()
+                && (eka2l1::common::lowercase_string(msg->own_thr->owning_process()->raw_name()).find("estart") == 0);
+            if ((!is_native_loader && !is_native_domain)) {
+                return;
+            }
+
+            const bool is_loader_bootstrap = is_native_loader && is_estart && (msg->function == 3);
+            const bool is_loader_get_info = is_native_loader && (msg->function == 7);
+            const bool is_loader_load_process = is_native_loader && (msg->function == 1);
+            // Opcode 3 cancels a domain transition notification. This temporary
+            // bridge retains the existing steady-state cancellation behavior.
+            const bool is_domain_cancel_notification = is_native_domain && (msg->function == 3);
+            if (!is_loader_bootstrap && !is_loader_get_info && !is_loader_load_process
+                && !is_domain_cancel_notification) {
+                return;
+            }
+
+            if ((is_loader_get_info || is_loader_load_process || is_domain_cancel_notification)
+                && phone_native_ipc_deferred_.insert(msg->id).second) {
+                return;
+            }
+
+            eka2l1::kernel::process *requester = msg->own_thr->owning_process();
+            epoc::request_status *status = msg->request_sts.get(requester);
+            if (!requester || !status) {
+                return;
+            }
+
+            std::int32_t result = epoc::error_none;
+            if (is_loader_load_process) {
+                // AknCap starts the native UI shell through RLoader::LoadProcess.
+                // Complete the actual kernel operation, including the process
+                // handle returned in TLoaderInfo, rather than pretending that a
+                // process exists.
+                epoc::des8 *load_info_des = eka2l1::ptr<epoc::des8>(msg->args.args[0]).get(requester);
+                epoc::desc16 *path_des = eka2l1::ptr<epoc::desc16>(msg->args.args[1]).get(requester);
+                epoc::desc16 *args_des = eka2l1::ptr<epoc::desc16>(msg->args.args[2]).get(requester);
+                if (!load_info_des || !path_des || !args_des || load_info_des->get_length() < sizeof(epoc::ldr_info)) {
+                    result = epoc::error_argument;
+                } else {
+                    epoc::ldr_info load_info{};
+                    std::memcpy(&load_info, load_info_des->get_pointer_raw(requester), sizeof(load_info));
+                    std::u16string process_path = path_des->to_std_string(requester);
+                    const std::u16string process_args = args_des->to_std_string(requester);
+                    if (eka2l1::path_extension(process_path).empty()) {
+                        process_path += u".exe";
+                    }
+                    eka2l1::process_ptr child = kern_->spawn_new_process(process_path, process_args, load_info.uid3,
+                        kern_->get_epoc_version() == epocver::epoc91 ? 0 : load_info.min_stack_size);
+                    if (!child) {
+                        result = epoc::error_not_found;
+                    } else {
+                        requester->add_child_process(child);
+                        load_info.handle = kern_->open_handle_with_thread(msg->own_thr, child,
+                            static_cast<eka2l1::kernel::owner_type>(load_info.owner_type));
+                        if (load_info.handle == eka2l1::kernel::INVALID_HANDLE
+                            || load_info_des->assign(requester, reinterpret_cast<const std::uint8_t *>(&load_info), sizeof(load_info)) != 0
+                            || !child->run()) {
+                            result = epoc::error_general;
+                        }
+                    }
+                    LOG_WARN(SYSTEM, "[phone] native Loader LoadProcess {} -> {}", eka2l1::common::ucs2_to_utf8(process_path), result);
+                }
+            } else if (is_loader_get_info) {
+                // ECom queries a plug-in's E32 metadata through !Loader before it
+                // can instantiate the active-idle implementation.
+                epoc::desc16 *name = eka2l1::ptr<epoc::desc16>(msg->args.args[1]).get(requester);
+                epoc::des8 *info_out = eka2l1::ptr<epoc::des8>(msg->args.args[0]).get(requester);
+                epoc::des8 *image_out = eka2l1::ptr<epoc::des8>(msg->args.args[2]).get(requester);
+                if (!name || !info_out || !image_out) {
+                    result = epoc::error_argument;
+                } else {
+                    epoc::lib_info image_info{};
+                    const std::u16string image_name = name->to_std_string(requester);
+                    if (!epoc::get_image_info(kern_->get_lib_manager(), image_name, image_info)) {
+                        result = epoc::error_not_found;
+                    } else if (info_out->get_max_length(requester) < sizeof(epoc::ldr_info)
+                        || image_out->get_max_length(requester) < sizeof(epoc::lib_info)) {
+                        result = epoc::error_no_memory;
+                    } else {
+                        epoc::ldr_info load_info{};
+                        load_info.uid1 = image_info.uid1;
+                        load_info.uid2 = image_info.uid2;
+                        load_info.uid3 = image_info.uid3;
+                        load_info.secure_id = image_info.secure_id;
+                        info_out->assign(requester, reinterpret_cast<const std::uint8_t *>(&load_info), sizeof(load_info));
+
+                        if (image_out->get_max_length(requester) >= sizeof(epoc::lib_info2)) {
+                            epoc::lib_info2 image_info2{};
+                            static_cast<epoc::lib_info &>(image_info2) = image_info;
+                            image_info2.debug_attrib = 1;
+                            image_out->assign(requester, reinterpret_cast<const std::uint8_t *>(&image_info2), sizeof(image_info2));
+                        } else {
+                            image_out->assign(requester, reinterpret_cast<const std::uint8_t *>(&image_info), sizeof(image_info));
+                        }
+                    }
+                }
+                LOG_WARN(SYSTEM, "[phone] native Loader GetInfo {} -> {}", eka2l1::common::ucs2_to_utf8(name ? name->to_std_string(requester) : u""), result);
+            } else if (is_domain_cancel_notification) {
+                LOG_WARN(SYSTEM, "[phone] completed native domain notification cancellation from {}", requester->name());
+            }
+
+            msg->msg_status = eka2l1::ipc_message_status::completed;
+            status->set(result, kern_->is_eka1());
+            msg->own_thr->signal_request();
+            // Native ROM servers release their accepted IPC reference while
+            // receiving it. Do not unref here: unlike an HLE ipc_context this
+            // compatibility completion does not own that reference.
+            ++completed;
+        });
+        if (completed) {
+            LOG_WARN(SYSTEM, "[phone] completed {} native Loader bootstrap request(s)", completed);
+        }
+    }
+
+    void system_impl::release_stuck_phone_starter_handshake() {
+        if (!phone_boot_active_ || !kern_ || !phone_boot_plan_ready_set_) {
+            return;
+        }
+
+        const auto now = std::chrono::steady_clock::now();
+        if (now < phone_boot_plan_ready_ + std::chrono::seconds(4)) {
+            return;
+        }
+        // Do not give up permanently: on this ROM Startup connects to
+        // StarterServer only after the staged services are up, which can be
+        // later than the old 20 second window. Keep answering new requests.
+
+        bool released = false;
+        kern_->for_each_inflight_ipc_message([&](eka2l1::ipc_msg *msg) {
+            if (!msg || !msg->own_thr || !msg->request_sts) {
+                return;
+            }
+            if ((msg->msg_status != eka2l1::ipc_message_status::accepted)
+                && (msg->msg_status != eka2l1::ipc_message_status::delivered)) {
+                return;
+            }
+            eka2l1::service::server *target = msg->msg_session ? msg->msg_session->get_server() : nullptr;
+            if (!target || target->name().find("StarterServer") == std::string::npos) {
+                return;
+            }
+            const std::string sender = eka2l1::common::lowercase_string(msg->own_thr->name());
+            if (sender.find("startup") == std::string::npos) {
+                return;
+            }
+
+            epoc::request_status *status = msg->request_sts.get(msg->own_thr->owning_process());
+            if (!status) {
+                return;
+            }
+
+            if (!msg->delivered_msg_link.alone()) {
+                msg->delivered_msg_link.deque();
+            }
+            if (!msg->session_msg_link.alone()) {
+                msg->session_msg_link.deque();
+            }
+
+            const int function = msg->function;
+            status->set(epoc::error_none, kern_->is_eka1());
+            msg->msg_status = eka2l1::ipc_message_status::completed;
+            msg->own_thr->signal_request();
+            if (msg->thread_handle_low) {
+                kern_->close(msg->thread_handle_low);
+                msg->thread_handle_low = 0;
+            }
+            msg->unref();
+            released = true;
+            LOG_WARN(SYSTEM, "[phone] released Startup request {} held by StarterServer", function);
+        });
+
+        phone_starter_handshake_released_ = phone_starter_handshake_released_ || released;
+
+        for (auto &obj : kern_->get_thread_list()) {
+            auto *thr = reinterpret_cast<eka2l1::kernel::thread *>(obj.get());
+            if (!thr || (thr->name() != "StarterServer")) {
+                continue;
+            }
+            if (thr->current_state() == eka2l1::kernel::thread_state::run) {
+                thr->suspend();
+                LOG_WARN(SYSTEM, "[phone] parked spinning StarterServer thread");
+            }
+        }
+    }
+
+    int system_impl::finish_phone_startup() {
+        if (!phone_boot_active_ || !kern_) {
+            return -1;
+        }
+        if (!phone_boot_plan_complete(phone_boot_component_index_)) {
+            return 1;
+        }
+
+        auto startup_state = kern_->get_prop(0x100058F4, 1);
+        auto system_state = kern_->get_prop(0x101F8766, 0x41);
+        if (!system_state) {
+            return 1;
+        }
+
+        // The compatibility plan supplies Starter's UI-service launch phase.
+        // Hand control to Startup's own animation / country / date state machine
+        // once it has installed its subscriber. Do not claim its UI is finished.
+        if (system_state->get_int() < 104) {
+            // This ROM leaves the slot at 0 when SysStart stalls before its
+            // critical-phase publication. Treat it like the uninitialised 100
+            // state so Startup's own first-use state machine can take over.
+            system_state->set_int(104); // ESwStateCriticalPhaseOK
+        }
+        if (eka2l1::property_ptr splash_state = kern_->get_prop(0x101F8766, 0x301)) {
+            if (splash_state->get_int() != 101) {
+                splash_state->set_int(101);
+                LOG_INFO(SYSTEM, "[phone] published native Splash completion state");
+            }
+        }
+        auto ui_phase = kern_->get_prop(0x101F8766, 0x46);
+        if (ui_phase && ui_phase->get_int() == 104) { // EStartupUiPhaseAllDone, set by Startup
+            if (system_state->get_int() == 104) {
+                system_state->set_int(110); // ESwStateNormalRfOff: no modem backend
+            }
+            if (auto global_notes = kern_->get_prop(0x101F8773, 6)) {
+                global_notes->set_int(1);
+            }
+            return 0;
+        }
+        if (!startup_state || !startup_state->is_defined() || startup_state->get_int() == 0) {
+            return 1;
+        }
+        if (startup_state->get_int() == 1) {
+            startup_state->set_int(2); // EStartupAppStateStartAnimations
+        }
+        return 1;
+    }
+
+    void system_impl::service_phone_boot() {
+        if (!phone_boot_active_ || !kern_) {
+            return;
+        }
+
+        advance_phone_boot_plan();
+
+        const auto now = std::chrono::steady_clock::now();
+
+        // AknCapServer's OOM framework thread lands in a host-visible pending
+        // request loop and spins at 100% CPU. Park it as soon as it appears
+        // (and keep it parked if the server recreates it): the OOM watchdog is
+        // not needed by the shell, and left running it heats the device and
+        // steals time from the boot plan itself.
+        if (now >= phone_oom_park_next_) {
+            phone_oom_park_next_ = now + std::chrono::seconds(1);
+            for (const auto &thread_obj : kern_->get_thread_list()) {
+                auto *thr = reinterpret_cast<eka2l1::kernel::thread *>(thread_obj.get());
+                if (thr && (eka2l1::common::lowercase_string(thr->name()) == "oom fw")
+                    && ((thr->current_state() == eka2l1::kernel::thread_state::run)
+                        || (thr->current_state() == eka2l1::kernel::thread_state::ready))) {
+                    LOG_WARN(SYSTEM, "[phone] parking spinning OOM framework thread in {}", thr->owning_process()->name());
+                    thr->suspend();
+                }
+            }
+        }
+
+        // Native Loader/DmDomain requests only exist while the ROM shell is
+        // being brought up. Scanning the fixed 4096-slot IPC pool on every OS
+        // loop iteration is far too expensive while the shell is starting;
+        // 2 ms still answers the handshake well before any guest notices.
+        // After the shell is visible the bridge is no longer needed at all.
+        if (!phone_splash_dismissed_ && (now >= phone_native_ipc_next_)) {
+            phone_native_ipc_next_ = now + std::chrono::milliseconds(2);
+            bridge_phone_native_ipc();
+        }
+
+        if (!phone_boot_plan_complete(phone_boot_component_index_)) {
+            return;
+        }
+
+        if (!phone_boot_plan_ready_set_) {
+            phone_boot_plan_ready_ = now;
+            phone_boot_plan_ready_set_ = true;
+        }
+
+        // Some ROM window clients create their first group while the screen is
+        // still owned by the splash. They do not always set WSERV's dirty-region
+        // bit again when focus changes, leaving the native canvases with an empty
+        // visible region. Recalculate once after the staged plan has completed.
+        if (!phone_visible_regions_forced_ && winserv_) {
+            for (epoc::screen *scr = winserv_->get_screens(); scr; scr = scr->next) {
+                scr->recalculate_visible_regions();
+            }
+            phone_visible_regions_forced_ = true;
+        }
+
+        release_stuck_phone_starter_handshake();
+
+        // Do not kill splashscreen.exe/Startup here. Startup owns the native
+        // first-use country/language/date dialogs and only exits after the user
+        // (or the frontend hand-off below) completes them. The old shortcut
+        // killed Startup as soon as Menu2 created a group, which made the shell
+        // appear but permanently skipped language/country setup.
+        if (!phone_startup_handoff_done_ && (now >= phone_boot_plan_ready_ + std::chrono::seconds(12))
+            && (now >= phone_startup_handoff_next_)) {
+            const int handoff = finish_phone_startup();
+            if (handoff == 0) {
+                LOG_INFO(SYSTEM, "[phone] ROM startup hand-off complete");
+                phone_startup_handoff_done_ = true;
+                phone_splash_dismissed_ = true;
+
+                if (winserv_ && gdriver) {
+                    for (epoc::screen *scr = winserv_->get_screens(); scr; scr = scr->next) {
+                        scr->recalculate_visible_regions();
+                        winserv_->get_anim_scheduler()->schedule(gdriver, scr, 0);
+                    }
+                }
+            } else {
+                LOG_TRACE(SYSTEM, "[phone] ROM startup hand-off still pending: {}", handoff);
+                phone_startup_handoff_next_ = now + std::chrono::seconds(5);
+            }
+        }
+    }
+
+    // Exploration-only entry point for the S60 desktop feasibility study (see
+    // .ai-team/task-17-20261114-152825/docs/HANDOFF.md). A real phone runs the ROM's own boot
+    // sequence, which ends up starting the UI framework and the idle desktop; EKA2L1 never did
+    // that (kernel_system::start_bootload is empty), which is why the frontend's app list is the
+    // only thing on screen. This starts the ROM executable and does nothing else: it is a probe,
+    // not a boot implementation, and it is skipped entirely unless the config option asks for it.
+    void system_impl::maybe_start_boot_sequence() {
+        if (!conf_->boot_startup_sequence) {
+            return;
+        }
+
+        if (conf_->boot_startup_entry == "phone") {
+            LOG_INFO(SYSTEM, "[phone] starting staged ROM phone-shell boot");
+            start_phone_boot();
+            return;
+        }
+
+        // EKA2L1 never runs the ROM boot table (kernel_system::start_bootload is empty), so the
+        // ROM's own SAServer.EXE is never started. The name "SAServer" is instead occupied by an
+        // HLE server with a different purpose (Strong Authentication, only ordinal 1001). A guest
+        // that connects to "SAServer" therefore reaches the wrong server and its boot requests
+        // fail with KErrNotSupported. ROM evidence: Sys\Bin\SAServer.EXE + SAServer.DLL (27
+        // exports), plus seven *adaptation.dll plugins containing the UTF-16 "SAServer" string,
+        // including StartupAdaptation.dll. For this exploration only, free the name and start the
+        // real ROM server before the boot entry, so the client talks to the genuine protocol.
+        if (service::server *hle_sa = kern_->get_by_name<service::server>("SAServer")) {
+            LOG_ERROR(SYSTEM, "[BOOTEXP] renaming HLE SAServer to free the name for the ROM server");
+            hle_sa->rename("SAServerHLE");
+        }
+
+        static constexpr char16_t ROM_SA_SERVER[] = u"Z:\\sys\\bin\\SAServer.EXE";
+
+        if (io_->exist(ROM_SA_SERVER)) {
+            process_ptr sa_process = kern_->spawn_new_process(ROM_SA_SERVER, std::u16string(), 0, 0);
+
+            if (sa_process) {
+                LOG_ERROR(SYSTEM, "[BOOTEXP] ROM SAServer.EXE spawned, queued={}", sa_process->run());
+            } else {
+                LOG_ERROR(SYSTEM, "[BOOTEXP] ROM SAServer.EXE spawn failed");
+            }
+        } else {
+            LOG_ERROR(SYSTEM, "[BOOTEXP] ROM SAServer.EXE is not present on Z:");
+        }
+
+        // The entry name is confirmed against the ROM at runtime rather than assumed: every run
+        // logs which candidate exists, so the log says where the boot executable really is.
+        // Assumption 1 in REQUIREMENT.md allows the real entry to differ from startup.exe, and the
+        // config option lets the exploration try an alternative without a rebuild.
+        std::string entry_name = conf_->boot_startup_entry;
+        if (entry_name.empty()) {
+            entry_name = "startup.exe";
+        }
+
+        static const char16_t *BOOT_SEQUENCE_DIRECTORIES[] = {
+            u"Z:\\sys\\bin\\",
+            u"Z:\\system\\programs\\",
+            u"Z:\\system\\apps\\startup\\"
+        };
+
+        std::u16string boot_path;
+
+        for (const char16_t *directory : BOOT_SEQUENCE_DIRECTORIES) {
+            const std::u16string candidate = std::u16string(directory) + common::utf8_to_ucs2(entry_name);
+            const bool present = io_->exist(candidate);
+            LOG_ERROR(SYSTEM, "[BOOTEXP] probe {} exists={}", common::ucs2_to_utf8(candidate), present);
+
+            if (present && boot_path.empty()) {
+                boot_path = candidate;
+            }
+        }
+
+        if (boot_path.empty()) {
+            LOG_ERROR(SYSTEM, "[BOOTEXP] no boot sequence executable found, exploration stops here");
+            return;
+        }
+
+        LOG_ERROR(SYSTEM, "[BOOTEXP] boot sequence enabled, launching {}", common::ucs2_to_utf8(boot_path));
+
+        process_ptr boot_process = kern_->spawn_new_process(boot_path, std::u16string(), 0, 0);
+        if (!boot_process) {
+            LOG_ERROR(SYSTEM, "[BOOTEXP] spawn of {} failed", common::ucs2_to_utf8(boot_path));
+            return;
+        }
+
+        const bool started = boot_process->run();
+        LOG_ERROR(SYSTEM, "[BOOTEXP] process {} created, primary thread queued={}",
+            common::ucs2_to_utf8(boot_path), started);
     }
 
     bool system_impl::mount_device_drive(const drive_number drv) {
@@ -1497,6 +2214,21 @@ namespace eka2l1 {
 
         exit = false;
 
+        // A device switch re-runs the boot sequence probe on the new device.
+        boot_sequence_attempted_ = false;
+        phone_boot_active_ = false;
+        phone_boot_component_index_ = 0;
+        phone_boot_plan_ready_set_ = false;
+        phone_visible_regions_forced_ = false;
+        phone_starter_handshake_released_ = false;
+        phone_startup_handoff_done_ = false;
+        phone_splash_dismissed_ = false;
+        phone_startup_handoff_next_ = std::chrono::steady_clock::now();
+        phone_native_ipc_next_ = std::chrono::steady_clock::now();
+        phone_oom_park_next_ = std::chrono::steady_clock::now();
+        phone_boot_parent_ = nullptr;
+        phone_native_ipc_deferred_.clear();
+
 #ifdef ENABLE_SCRIPTING
         if (scripting_) {
             scripting_.reset();
@@ -1670,6 +2402,10 @@ namespace eka2l1 {
 
     void system::startup() {
         return impl->startup();
+    }
+
+    void system::boot_phone() {
+        impl->start_phone_boot();
     }
 
     bool system::load(const std::u16string &path, const std::u16string &cmd_arg) {

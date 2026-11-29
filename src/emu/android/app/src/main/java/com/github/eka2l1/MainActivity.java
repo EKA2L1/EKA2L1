@@ -40,7 +40,9 @@ import androidx.fragment.app.FragmentManager;
 
 import com.github.eka2l1.applist.AppsListFragment;
 import com.github.eka2l1.base.BaseActivity;
+import com.github.eka2l1.emu.Constants;
 import com.github.eka2l1.emu.Emulator;
+import com.github.eka2l1.emu.EmulatorActivity;
 import com.github.eka2l1.settings.AppDataStore;
 import com.github.eka2l1.util.FileUtils;
 
@@ -49,6 +51,7 @@ import java.util.Map;
 public class MainActivity extends BaseActivity {
 
     private static final String[] STORAGE_PERMISSIONS = {Manifest.permission.WRITE_EXTERNAL_STORAGE};
+    private static final long PHONE_BOOT_PENDING_TIMEOUT_MS = 120_000L;
 
     private final ActivityResultLauncher<String[]> permissionsLauncher = registerForActivityResult(
             new ActivityResultContracts.RequestMultiplePermissions(),
@@ -94,6 +97,29 @@ public class MainActivity extends BaseActivity {
 
     private void showAppList() {
         Emulator.initializeFolders();
+
+        AppDataStore dataStore = AppDataStore.getAndroidStore();
+        long pendingPhoneBootAt = dataStore.getLong(Constants.PREF_PENDING_PHONE_BOOT_AT, 0L);
+        if (pendingPhoneBootAt > 0) {
+            dataStore.remove(Constants.PREF_PENDING_PHONE_BOOT_AT);
+            dataStore.save();
+            if (System.currentTimeMillis() - pendingPhoneBootAt <= PHONE_BOOT_PENDING_TIMEOUT_MS) {
+                Emulator.setPhoneBootConfigured(true);
+                launchPhoneSystem();
+                return;
+            }
+        }
+
+        // A live phone session owns the native phone-mode state. Reusing it is
+        // safer than opening an app list that cannot run in that native state.
+        if (Emulator.isPhoneSessionActive()) {
+            launchPhoneSystem();
+            return;
+        }
+
+        // A phone session may have been killed before it could clear the native
+        // boot flag. Normal launcher startup must always come back to the app list.
+        Emulator.clearPhoneBootConfigured();
         setVolumeControlStream(AudioManager.STREAM_MUSIC);
         FragmentManager fragmentManager = getSupportFragmentManager();
         // Keep the restored page and back stack together after activity recreation.
@@ -103,6 +129,17 @@ public class MainActivity extends BaseActivity {
         AppsListFragment appsListFragment = new AppsListFragment();
         fragmentManager.beginTransaction()
                 .replace(R.id.container, appsListFragment).commitNowAllowingStateLoss();
+    }
+
+    private void launchPhoneSystem() {
+        Emulator.setPhoneSessionActive(true);
+        Intent intent = new Intent(this, EmulatorActivity.class);
+        intent.addFlags(Intent.FLAG_ACTIVITY_CLEAR_TOP | Intent.FLAG_ACTIVITY_SINGLE_TOP);
+        intent.putExtra(Constants.KEY_PHONE_BOOT, true);
+        intent.putExtra(Constants.KEY_APP_UID, 0L);
+        intent.putExtra(Constants.KEY_APP_NAME, getString(R.string.start_phone_system));
+        startActivity(intent);
+        finish();
     }
 
     private void showOpenGLDialog() {

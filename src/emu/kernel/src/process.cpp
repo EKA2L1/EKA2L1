@@ -228,6 +228,11 @@ namespace eka2l1::kernel {
     }
 
     int process::destroy() {
+        // Exploration diagnostic: says who died and how, so an idle-looking boot sequence can be
+        // told apart from one whose entry process is still alive and waiting for an event.
+        LOG_TRACE(KERNEL, "[PROC-DIAG] process {} destroyed, type={}, category={}, reason=0x{:X}", name(),
+            static_cast<int>(exit_type), common::ucs2_to_utf8(exit_category), exit_reason);
+
         if (exit_type == entity_exit_type::pending) {
             kill(kernel::entity_exit_type::kill, u"Kill", 0);
         } else if (!kern->wipeout_in_progress()) {

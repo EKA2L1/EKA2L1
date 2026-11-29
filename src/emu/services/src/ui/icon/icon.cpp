@@ -149,13 +149,22 @@ namespace eka2l1 {
             return nullptr;
         }
 
+        // MIF v3 stores entries in a flat table and an external index DLL maps the
+        // client's logical bitmap id. We do not emulate that DLL, so IDs past the
+        // entry count wrap onto the entry table (the ROM's index DLL uses the same
+        // cyclic mapping for its duplicated skin frames).
+        std::size_t entry_index = static_cast<std::size_t>(icon_index);
+        if ((parser.entry_count() != 0) && (entry_index >= parser.entry_count())) {
+            entry_index %= parser.entry_count();
+        }
+
         int dest_size = 0;
-        if (!parser.read_mif_entry(icon_index, nullptr, dest_size) || (dest_size <= 0)) {
+        if (!parser.read_mif_entry(entry_index, nullptr, dest_size) || (dest_size <= 0)) {
             return nullptr;
         }
 
         std::vector<std::uint8_t> data(dest_size);
-        if (!parser.read_mif_entry(icon_index, data.data(), dest_size)) {
+        if (!parser.read_mif_entry(entry_index, data.data(), dest_size)) {
             return nullptr;
         }
 

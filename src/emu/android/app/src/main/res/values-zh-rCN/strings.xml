@@ -9,6 +9,7 @@
     <string name="packages">软件包</string>
     <string name="devices">设备</string>
     <string name="switch_devices">切换设备</string>
+    <string name="start_phone_system">启动手机系统</string>
     <string name="profiles">配置</string>
     <string name="processing">处理中……</string>
     <string name="completed">处理完成！</string>

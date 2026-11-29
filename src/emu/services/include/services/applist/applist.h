@@ -265,6 +265,7 @@ namespace eka2l1 {
          * Expected request status: KErrNone. 
         */
         void app_language(service::ipc_context &ctx);
+        void get_app_type(service::ipc_context &ctx);
 
         /*! \brief Get how many applications the list holds, as the completion code. */
         void app_count(service::ipc_context &ctx);
@@ -365,8 +366,40 @@ namespace eka2l1 {
 
         std::optional<app_icon_image> get_host_icon(apa_app_registry &registry, const std::string &cache_root);
 
-        std::mutex list_access_mut_;
+        // Build a raster MIF shadow for icon containers that the guest shell would
+        // otherwise rasterise SVG-by-SVG on every folder transition. The shadow is
+        // written only into the writable Z: overlay, never into the ROM image.
+        bool prepare_fast_icon(apa_app_registry &registry);
 
+        // Replace the ROM Menu.mif with a raster equivalent in the writable Z:
+        // overlay so folder transitions do not re-rasterise every menu SVG.
+        bool prepare_fast_menu_icon();
+
+        // Guest AppArc/AknIcon can consume bitmap handles directly. When the AIF
+        // registration did not yield a usable colour/mask pair, decode the icon
+        // through the frontend's MIF/MBM path and publish it as FBS bitmaps.
+        bool ensure_guest_icons(apa_app_registry &registry);
+
+        // Materialize missing colour/mask bitmap pairs for every registration.
+        // Called while the phone shell is still starting so Menu does not have to
+        // decode icons one request at a time on its first grid paint.
+        std::size_t preload_guest_icons();
+        std::size_t preload_guest_icons_impl();
+
+
+
+
+
+        std::mutex list_access_mut_;
+        // Serializes whole rescans (init and drive changes). Never taken while list_access_mut_
+        // is held: registry loaders take list_access_mut_ on their worker threads.
+        std::mutex rescan_mut_;
+        // init() used to be triggered lazily by get_registration()/get_registerations() with the
+        // list lock dropped around it; two threads could both rescan and corrupt regs. One-shot
+        // initialization closes that window.
+        std::once_flag init_once_;
+
+        void ensure_inited();
         bool rescan_registries(eka2l1::io_system *io);
 
         /**
@@ -378,9 +411,12 @@ namespace eka2l1 {
         apa_app_registry *get_registration(const std::uint32_t uid);
 
         /**
-         * \brief Get all app registerations.
+         * \brief Get a snapshot of all app registerations.
+         *
+         * Returns a copy taken under the list lock, so a drive rescan on the emulator thread
+         * cannot reallocate the vector while a frontend thread is walking it.
          */
-        std::vector<apa_app_registry> &get_registerations();
+        std::vector<apa_app_registry> get_registerations();
 
         void add_app_uid_to_host_launch_name(const epoc::uid app_uid, const std::u16string &host_launch_name);
     };

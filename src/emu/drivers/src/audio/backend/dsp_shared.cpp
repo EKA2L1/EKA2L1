@@ -57,6 +57,10 @@ namespace eka2l1::drivers {
             return true;
         }
 
+        if (!aud_) {
+            return false;
+        }
+
         bool was_already_stopped = virtual_stop;
 
         if (stream_) {
@@ -74,7 +78,7 @@ namespace eka2l1::drivers {
         if (stream_)
             stream_->set_volume(static_cast<float>(volume_) / 10.0f);
 
-        if (!was_already_stopped) {
+        if (!was_already_stopped && stream_) {
             stream_->start();
         }
 
@@ -92,6 +96,10 @@ namespace eka2l1::drivers {
     }
 
     bool dsp_output_stream_shared::start() {
+        if (!aud_) {
+            return false;
+        }
+
         if (!stream_) {
             channels_ = 1;
             freq_ = 8000;
@@ -106,6 +114,10 @@ namespace eka2l1::drivers {
         }
 
         avg_frame_count_ = 0;
+
+        if (!stream_) {
+            return false;
+        }
 
         if (virtual_stop) {
             if (!stream_->start()) {
@@ -293,6 +305,10 @@ namespace eka2l1::drivers {
             return this->record_data_callback(buffer, nb_frames);
         });
 
+        if (!stream_) {
+            return false;
+        }
+
         if (was_recording) {
             stream_->start();
         }
@@ -312,7 +328,7 @@ namespace eka2l1::drivers {
             });
         }
 
-        if (stream_->is_recording()) {
+        if (!stream_ || stream_->is_recording()) {
             return false;
         }
 
@@ -341,6 +357,9 @@ namespace eka2l1::drivers {
     }
 
     std::uint64_t dsp_input_stream_shared::real_time_position() {
+        if (!stream_) {
+            return 0;
+        }
         std::uint64_t frame_streamed = 0;
         if (!stream_->current_frame_position(&frame_streamed)) {
             LOG_ERROR(DRIVER_AUD, "Fail to retrieve streamed sample count!");
@@ -433,6 +452,9 @@ namespace eka2l1::drivers {
     }
 
     bool dsp_input_stream_shared::read(std::uint8_t *data, const std::uint32_t max_data_size) {
+        if (!stream_) {
+            return false;
+        }
         const std::lock_guard<std::mutex> state_guard(input_state_lock_);
         read_queue_.push(std::make_pair(data, max_data_size));
         return true;

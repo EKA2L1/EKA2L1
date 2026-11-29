@@ -96,6 +96,10 @@ namespace eka2l1::loader {
          * \returns false if read failed.
          */
         bool read_mif_entry(const std::size_t idx, std::uint8_t *buf, int &dest_size);
+
+        std::size_t entry_count() const {
+            return idxs_.size();
+        }
     };
 
     /**

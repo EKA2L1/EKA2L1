@@ -181,6 +181,14 @@ Java_com_github_eka2l1_emu_Emulator_launchApp(JNIEnv *env, jclass clazz, jint ui
 }
 
 extern "C" JNIEXPORT void JNICALL
+Java_com_github_eka2l1_emu_Emulator_bootPhone(JNIEnv *env, jclass clazz) {
+    auto control_guard = lock_debug_control();
+    if (state && state->symsys) {
+        state->symsys->boot_phone();
+    }
+}
+
+extern "C" JNIEXPORT void JNICALL
 Java_com_github_eka2l1_emu_Emulator_surfaceChanged(JNIEnv *env, jclass clazz, jobject surface,
     jint width, jint height) {
     auto control_guard = lock_debug_control();

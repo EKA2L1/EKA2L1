@@ -595,7 +595,7 @@ namespace eka2l1 {
 
         kernel::process *own_pr = ctx->msg->own_thr ? ctx->msg->own_thr->owning_process() : nullptr;
 
-        LOG_ERROR(SERVICE_EFSRV, "[FS-DIAG] set session path request={} resolved={} process={}",
+        LOG_TRACE(SERVICE_EFSRV, "[FS-DIAG] set session path request={} resolved={} process={}",
             common::ucs2_to_utf8(new_path.value()), common::ucs2_to_utf8(resolved_path),
             own_pr ? own_pr->name() : "?");
 
@@ -910,7 +910,7 @@ namespace eka2l1 {
         const bool mkdir_contact_diag = is_contact_diag_process(mkdir_own_pr) || is_contact_diag_path(common::ucs2_to_utf8(dir.value()));
 
         if (mkdir_contact_diag) {
-            LOG_ERROR(SERVICE_EFSRV, "[FS-DIAG] mkdir path={} all={} process={}", common::ucs2_to_utf8(dir.value()),
+            LOG_TRACE(SERVICE_EFSRV, "[FS-DIAG] mkdir path={} all={} process={}", common::ucs2_to_utf8(dir.value()),
                 *ctx->get_argument_value<std::int32_t>(1) != 0, mkdir_own_pr ? mkdir_own_pr->name() : "?");
         }
 
@@ -925,7 +925,7 @@ namespace eka2l1 {
         }
 
         if (mkdir_contact_diag) {
-            LOG_ERROR(SERVICE_EFSRV, "[FS-DIAG] mkdir result path={} ok={} process={}", common::ucs2_to_utf8(dir.value()),
+            LOG_TRACE(SERVICE_EFSRV, "[FS-DIAG] mkdir result path={} ok={} process={}", common::ucs2_to_utf8(dir.value()),
                 res, mkdir_own_pr ? mkdir_own_pr->name() : "?");
         }
 
@@ -999,7 +999,7 @@ namespace eka2l1 {
 
         if (!entry_hle) {
             if (entry_contact_diag) {
-                LOG_ERROR(SERVICE_EFSRV, "[FS-DIAG] stat FAILED path={} err=not_found(-2) process={}",
+                LOG_TRACE(SERVICE_EFSRV, "[FS-DIAG] stat FAILED path={} err=not_found(-2) process={}",
                     common::ucs2_to_utf8(fname), entry_own_pr ? entry_own_pr->name() : "?");
             }
 
@@ -1008,7 +1008,7 @@ namespace eka2l1 {
         }
 
         if (entry_contact_diag) {
-            LOG_ERROR(SERVICE_EFSRV, "[FS-DIAG] stat ok path={} size={} process={}", common::ucs2_to_utf8(fname),
+            LOG_TRACE(SERVICE_EFSRV, "[FS-DIAG] stat ok path={} size={} process={}", common::ucs2_to_utf8(fname),
                 entry_hle->size, entry_own_pr ? entry_own_pr->name() : "?");
         }
 

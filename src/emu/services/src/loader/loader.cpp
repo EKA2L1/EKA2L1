@@ -129,12 +129,12 @@ namespace eka2l1 {
         kernel::thread *caller_thread = ctx.msg->own_thr;
         kernel::process *caller_process = caller_thread ? caller_thread->owning_process() : nullptr;
 
-        LOG_ERROR(SERVICE_LOADER, "[LOADER-DIAG] spawn begin target={} caller_thread={} caller_process={}",
+        LOG_TRACE(SERVICE_LOADER, "[LOADER-DIAG] spawn begin target={} caller_thread={} caller_process={}",
             name_process, caller_thread ? caller_thread->name() : "?", caller_process ? caller_process->name() : "?");
 
         process_ptr pr = kern->spawn_new_process(*process_name16, *process_args, uid3, stack_size);
 
-        LOG_ERROR(SERVICE_LOADER, "[LOADER-DIAG] spawn end target={} returned={}", name_process, pr ? "process" : "null");
+        LOG_TRACE(SERVICE_LOADER, "[LOADER-DIAG] spawn end target={} returned={}", name_process, pr ? "process" : "null");
 
         if (!pr) {
             LOG_DEBUG(SERVICE_LOADER, "Try spawning process {} failed", name_process);
@@ -142,12 +142,25 @@ namespace eka2l1 {
             return;
         }
 
+        // Same reason as the spawn logs: a summon that comes back but then stalls while handing the
+        // handle back looks identical to a stuck spawn from the outside. Only the exploration target
+        // is traced, everything else keeps the two-line pair above.
+        const bool trace_handoff = (common::lowercase_string(name_process) == "baksrvs");
+
         process_ptr request_pr = ctx.msg->own_thr->owning_process();
         if (request_pr) {
             request_pr->add_child_process(pr);
         }
 
+        if (trace_handoff) {
+            LOG_TRACE(SERVICE_LOADER, "[LOADER-DIAG] {}: child registered, opening handle", name_process);
+        }
+
         kernel::handle pr_handle = kern->open_handle_with_thread(ctx.msg->own_thr, pr, static_cast<kernel::owner_type>(handle_owner));
+
+        if (trace_handoff) {
+            LOG_TRACE(SERVICE_LOADER, "[LOADER-DIAG] {}: handle opened (0x{:X})", name_process, pr_handle);
+        }
 
         if (info) {
             info->handle = pr_handle;

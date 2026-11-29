@@ -21,11 +21,19 @@
 #include <common/android/jniutils.h>
 
 namespace eka2l1::common::android {
-    void prepare_audio_record() {
+    bool prepare_audio_record() {
         JNIEnv *env = common::jni::environment();
         jclass clazz = common::jni::find_class("com/github/eka2l1/emu/Emulator");
-        jmethodID prepare_audio_record_method = env->GetStaticMethodID(clazz, "prepareAudioRecord", "()V");
+        jmethodID prepare_audio_record_method = env->GetStaticMethodID(clazz, "prepareAudioRecord", "()Z");
+        if (!prepare_audio_record_method) {
+            return false;
+        }
 
-        env->CallStaticVoidMethod(clazz, prepare_audio_record_method);
+        const jboolean granted = env->CallStaticBooleanMethod(clazz, prepare_audio_record_method);
+        if (env->ExceptionCheck()) {
+            env->ExceptionClear();
+            return false;
+        }
+        return granted == JNI_TRUE;
     }
 }

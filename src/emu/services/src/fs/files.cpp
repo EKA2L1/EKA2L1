@@ -643,7 +643,7 @@ namespace eka2l1 {
         // ecom-0-0.spi is the registry Search depends on; log every read of it (99884 bytes on this
         // firmware) with the requested range and how much came back.
         if (size == 99884) {
-            LOG_ERROR(SERVICE_EFSRV, "[ECOM-DIAG] read handle=0x{:X} size={} off={} want={} got={} process={}", *handle_res,
+            LOG_TRACE(SERVICE_EFSRV, "[ECOM-DIAG] read handle=0x{:X} size={} off={} want={} got={} process={}", *handle_res,
                 size, read_pos, read_len, read_finish_len,
                 ctx->msg->own_thr ? ctx->msg->own_thr->owning_process()->name() : "?");
         }
@@ -861,7 +861,7 @@ namespace eka2l1 {
 
             if (is_contact_diag_process(ctx->msg->own_thr ? ctx->msg->own_thr->owning_process() : nullptr)
                 || is_contact_diag_path(common::ucs2_to_utf8(full_path))) {
-                LOG_ERROR(SERVICE_EFSRV, "[FS-DIAG] temp FAILED path={} err=path_not_found(-12) process={}",
+                LOG_TRACE(SERVICE_EFSRV, "[FS-DIAG] temp FAILED path={} err=path_not_found(-12) process={}",
                     common::ucs2_to_utf8(full_path),
                     ctx->msg->own_thr ? ctx->msg->own_thr->owning_process()->name() : "?");
             }
@@ -1022,7 +1022,7 @@ namespace eka2l1 {
         const bool read_contact_diag = is_contact_diag_process(read_own_pr) || is_contact_diag_path(read_path_utf8);
 
         if (read_contact_diag) {
-            LOG_ERROR(SERVICE_EFSRV, "[FS-DIAG] read section path={} pos={} process={}", read_path_utf8,
+            LOG_TRACE(SERVICE_EFSRV, "[FS-DIAG] read section path={} pos={} process={}", read_path_utf8,
                 position, read_own_pr ? read_own_pr->name() : "?");
         }
 
@@ -1047,7 +1047,7 @@ namespace eka2l1 {
             // Exist but not a file
             if (io->exist(target_file_path.value())) {
                 if (read_contact_diag) {
-                    LOG_ERROR(SERVICE_EFSRV, "[FS-DIAG] read section FAILED path={} err=bad_name(-8) process={}",
+                    LOG_TRACE(SERVICE_EFSRV, "[FS-DIAG] read section FAILED path={} err=bad_name(-8) process={}",
                         read_path_utf8, read_own_pr ? read_own_pr->name() : "?");
                 }
 
@@ -1056,7 +1056,7 @@ namespace eka2l1 {
             }
 
             if (read_contact_diag) {
-                LOG_ERROR(SERVICE_EFSRV, "[FS-DIAG] read section FAILED path={} err=path_not_found(-12) process={}",
+                LOG_TRACE(SERVICE_EFSRV, "[FS-DIAG] read section FAILED path={} err=path_not_found(-12) process={}",
                     read_path_utf8, read_own_pr ? read_own_pr->name() : "?");
             }
 
@@ -1104,7 +1104,7 @@ namespace eka2l1 {
         const bool contact_diag = is_contact_diag_process(own_pr) || is_contact_diag_path(name_utf8);
 
         if (contact_diag) {
-            LOG_ERROR(SERVICE_EFSRV, "[FS-DIAG] open request path={} raw_mode=0x{:X} existence={} overwrite={} process={}",
+            LOG_TRACE(SERVICE_EFSRV, "[FS-DIAG] open request path={} raw_mode=0x{:X} existence={} overwrite={} process={}",
                 name_utf8, open_mode_res.value(), static_cast<int>(existence), overwrite, own_pr ? own_pr->name() : "?");
         }
 
@@ -1121,7 +1121,7 @@ namespace eka2l1 {
                 io->create_directories(file_dir);
 
                 if (contact_diag) {
-                    LOG_ERROR(SERVICE_EFSRV, "[FS-DIAG] auto-created own private dir={} process={}",
+                    LOG_TRACE(SERVICE_EFSRV, "[FS-DIAG] auto-created own private dir={} process={}",
                         common::ucs2_to_utf8(file_dir), own_pr ? own_pr->name() : "?");
                 }
             }
@@ -1131,12 +1131,12 @@ namespace eka2l1 {
                 LOG_TRACE(SERVICE_EFSRV, "Base directory of file {} not found", name_utf8);
 
                 if (is_ecom_diag_path(name_utf8)) {
-                    LOG_ERROR(SERVICE_EFSRV, "[ECOM-DIAG] open FAILED path={} err=path_not_found process={}", name_utf8,
+                    LOG_TRACE(SERVICE_EFSRV, "[ECOM-DIAG] open FAILED path={} err=path_not_found process={}", name_utf8,
                         ctx->msg->own_thr ? ctx->msg->own_thr->owning_process()->name() : "?");
                 }
 
                 if (contact_diag) {
-                    LOG_ERROR(SERVICE_EFSRV, "[FS-DIAG] open FAILED path={} dir={} err=path_not_found(-12) process={}",
+                    LOG_TRACE(SERVICE_EFSRV, "[FS-DIAG] open FAILED path={} dir={} err=path_not_found(-12) process={}",
                         name_utf8, common::ucs2_to_utf8(file_dir), own_pr ? own_pr->name() : "?");
                 }
 
@@ -1152,7 +1152,7 @@ namespace eka2l1 {
                 name_utf8);
 
             if (contact_diag) {
-                LOG_ERROR(SERVICE_EFSRV, "[FS-DIAG] open FAILED path={} err=already_exists(-11) process={}", name_utf8,
+                LOG_TRACE(SERVICE_EFSRV, "[FS-DIAG] open FAILED path={} err=already_exists(-11) process={}", name_utf8,
                     own_pr ? own_pr->name() : "?");
             }
 
@@ -1165,12 +1165,12 @@ namespace eka2l1 {
                 name_utf8);
 
             if (is_ecom_diag_path(name_utf8)) {
-                LOG_ERROR(SERVICE_EFSRV, "[ECOM-DIAG] open FAILED path={} err=not_found process={}", name_utf8,
+                LOG_TRACE(SERVICE_EFSRV, "[ECOM-DIAG] open FAILED path={} err=not_found process={}", name_utf8,
                     ctx->msg->own_thr ? ctx->msg->own_thr->owning_process()->name() : "?");
             }
 
             if (contact_diag) {
-                LOG_ERROR(SERVICE_EFSRV, "[FS-DIAG] open FAILED path={} err=not_found(-2) process={}", name_utf8,
+                LOG_TRACE(SERVICE_EFSRV, "[FS-DIAG] open FAILED path={} err=not_found(-2) process={}", name_utf8,
                     own_pr ? own_pr->name() : "?");
             }
 
@@ -1186,12 +1186,12 @@ namespace eka2l1 {
 
         if (handle <= 0) {
             if (diag_path) {
-                LOG_ERROR(SERVICE_EFSRV, "[ECOM-DIAG] open FAILED handle=0x{:X} path={} process={}", handle, name_utf8,
+                LOG_TRACE(SERVICE_EFSRV, "[ECOM-DIAG] open FAILED handle=0x{:X} path={} process={}", handle, name_utf8,
                     ctx->msg->own_thr ? ctx->msg->own_thr->owning_process()->name() : "?");
             }
 
             if (contact_diag) {
-                LOG_ERROR(SERVICE_EFSRV, "[FS-DIAG] open FAILED path={} err={} process={}", name_utf8, handle,
+                LOG_TRACE(SERVICE_EFSRV, "[FS-DIAG] open FAILED path={} err={} process={}", name_utf8, handle,
                     own_pr ? own_pr->name() : "?");
             }
 
@@ -1200,12 +1200,12 @@ namespace eka2l1 {
         }
 
         if (diag_path) {
-            LOG_ERROR(SERVICE_EFSRV, "[ECOM-DIAG] open ok handle=0x{:X} path={} process={}", handle, name_utf8,
+            LOG_TRACE(SERVICE_EFSRV, "[ECOM-DIAG] open ok handle=0x{:X} path={} process={}", handle, name_utf8,
                 ctx->msg->own_thr ? ctx->msg->own_thr->owning_process()->name() : "?");
         }
 
         if (contact_diag) {
-            LOG_ERROR(SERVICE_EFSRV, "[FS-DIAG] open ok handle=0x{:X} path={} process={}", handle, name_utf8,
+            LOG_TRACE(SERVICE_EFSRV, "[FS-DIAG] open ok handle=0x{:X} path={} process={}", handle, name_utf8,
                 own_pr ? own_pr->name() : "?");
         }
 

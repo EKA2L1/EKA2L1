@@ -87,6 +87,9 @@ OPTION(enable-upnp, enable_upnp, true)
 OPTION(extensive-logging, extensive_logging, false)
 OPTION(ios-use-jit, ios_use_jit, false)
 OPTION(ios-performance-mode, ios_performance_mode, "balanced")
+OPTION(boot-startup-sequence, boot_startup_sequence, false)
+OPTION(boot-startup-entry, boot_startup_entry, "startup.exe")
+OPTION(boot-fast-handoff, boot_fast_handoff, false)
 
 #ifdef OPTION
 #undef OPTION

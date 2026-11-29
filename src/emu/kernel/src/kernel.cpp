@@ -919,7 +919,15 @@ namespace eka2l1 {
             return nullptr;
         }
 
-        return msgs_[handle - 1].get();
+        ipc_msg_ptr msg = msgs_[handle - 1].get();
+        if (!msg || msg->is_free()) {
+            // A stale handle can survive on a server after its client completed or
+            // died. Rejecting the recycled-free slot keeps the caller from taking a
+            // reference on an owner that may already be gone.
+            return nullptr;
+        }
+
+        return msg;
     }
 
     static bool destroy_object_in_container(std::vector<kernel_obj_unq_ptr> &container, kernel_obj_ptr obj) {
@@ -1002,7 +1010,7 @@ namespace eka2l1 {
         const bool probe_enabled = (common::lowercase_string(probe_name) == "baksrvs");
 
         if (probe_enabled) {
-            LOG_ERROR(KERNEL, "[SPAWN-DIAG] {}: enter, path={}", probe_name, common::ucs2_to_utf8(path));
+            LOG_TRACE(KERNEL, "[SPAWN-DIAG] {}: enter, path={}", probe_name, common::ucs2_to_utf8(path));
         }
 
         if (path == kernel::BRIDAGED_EXECUTABLE_NAME) {
@@ -1026,7 +1034,7 @@ namespace eka2l1 {
         auto imgs = lib_mngr_->try_search_and_parse(corrected_path, &full_path);
 
         if (probe_enabled) {
-            LOG_ERROR(KERNEL, "[SPAWN-DIAG] {}: image parsed, e32={} rom={}", probe_name, static_cast<bool>(imgs.first),
+            LOG_TRACE(KERNEL, "[SPAWN-DIAG] {}: image parsed, e32={} rom={}", probe_name, static_cast<bool>(imgs.first),
                 static_cast<bool>(imgs.second));
         }
 
@@ -1045,7 +1053,7 @@ namespace eka2l1 {
         }
 
         if (probe_enabled) {
-            LOG_ERROR(KERNEL, "[SPAWN-DIAG] {}: process object created", probe_name);
+            LOG_TRACE(KERNEL, "[SPAWN-DIAG] {}: process object created", probe_name);
         }
 
         codeseg_ptr cs = nullptr;
@@ -1110,13 +1118,13 @@ namespace eka2l1 {
         }
 
         if (probe_enabled) {
-            LOG_ERROR(KERNEL, "[SPAWN-DIAG] {}: codeseg loaded, constructing process", probe_name);
+            LOG_TRACE(KERNEL, "[SPAWN-DIAG] {}: codeseg loaded, constructing process", probe_name);
         }
 
         pr->construct_with_codeseg(cs, new_stack_size, heap_min, heap_max, pri);
 
         if (probe_enabled) {
-            LOG_ERROR(KERNEL, "[SPAWN-DIAG] {}: spawn complete", probe_name);
+            LOG_TRACE(KERNEL, "[SPAWN-DIAG] {}: spawn complete", probe_name);
         }
 
         return pr;
@@ -1219,6 +1227,11 @@ namespace eka2l1 {
 
         msg->type = ipc_message_type_wild;
         msg->ref_count = 0;
+        // The slot is reusable now, but keep no pointer into the thread/session
+        // that used to own it: both may already be destroyed by the time an old
+        // SVC handle is looked up again.
+        msg->own_thr = nullptr;
+        msg->request_sts = 0;
     }
 
     /*! \brief Completely destroy a message. */

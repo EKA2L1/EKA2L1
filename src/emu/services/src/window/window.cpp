@@ -1394,6 +1394,53 @@ namespace eka2l1::epoc {
             get_double_click_settings(ctx, cmd);
             break;
 
+        case ws_cl_op_set_faded: {
+            // TWsClCmdSetSystemFaded packs black/white maps and flags into
+            // three bytes. Its flags differ from the per-window SetFaded.
+            if (cmd.header.cmd_len < sizeof(std::uint32_t)) {
+                ctx.complete(epoc::error_argument);
+                break;
+            }
+            struct system_fade_walker : window_tree_walker {
+                std::uint32_t params;
+                bool do_it(window *win) override {
+                    if (win->type == window_kind::client && !(win->flags & window::flags_non_fading)) {
+                        win->flags &= ~window::flags_faded;
+                        if (params & 0x10000) {
+                            win->flags |= window::flags_faded;
+                        }
+                        win->black_map = (params & 0x20000) ? 128 : (params & 0xFF);
+                        win->white_map = (params & 0x20000) ? 255 : ((params >> 8) & 0xFF);
+                    }
+                    return false;
+                }
+            } walker;
+            std::memcpy(&walker.params, cmd.data_ptr, sizeof(walker.params));
+            screen *scr = primary_device ? primary_device->scr : get_ws().get_screen(0);
+            if (scr) {
+                const std::lock_guard<std::mutex> guard(scr->screen_mutex);
+                scr->root->walk_tree(&walker, window_tree_walk_style::bonjour_children);
+            }
+            ctx.complete(epoc::error_none);
+            break;
+        }
+
+        case ws_cl_op_clear_hot_keys:
+            // No system hotkeys are installed by this window server. Clearing
+            // that empty set still needs a reply to RWsSession::ClearHotKeys.
+            ctx.complete(epoc::error_none);
+            break;
+
+        case ws_cl_op_start_custom_text_cursor:
+        case ws_cl_op_complete_custom_text_cursor:
+            // SetCustomTextCursor is synchronous. Bitmap cursor registration
+            // is not implemented, so return an error instead of leaving the
+            // caller waiting forever (EikSrv registers these during startup).
+            // A negative start result also stops ws32 from using a bogus sprite
+            // handle or submitting members for an unregistered cursor.
+            ctx.complete(epoc::error_not_supported);
+            break;
+
         default:
             LOG_INFO(SERVICE_WINDOW, "Unimplemented ClOp: 0x{:x}", cmd.header.op);
             break;

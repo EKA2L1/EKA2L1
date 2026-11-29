@@ -16,8 +16,13 @@
         android:title="@string/grid_app_list_mode"
         app:showAsAction="always" />
     <item
-        android:id="@+id/action_switch_devices"
+        android:id="@+id/action_boot_phone"
         android:icon="@drawable/ic_mobile_white"
+        android:title="@string/start_phone_system"
+        app:showAsAction="always" />
+    <item
+        android:id="@+id/action_switch_devices"
+        android:icon="@drawable/ic_switch_devices"
         android:title="@string/switch_devices"
         app:showAsAction="always" />
     <item

@@ -69,7 +69,7 @@ namespace eka2l1 {
         const bool dir_contact_diag = is_contact_diag_process(dir_own_pr) || is_contact_diag_path(common::ucs2_to_utf8(*dir));
 
         if (dir_contact_diag) {
-            LOG_ERROR(SERVICE_EFSRV, "[FS-DIAG] open dir path={} process={}", common::ucs2_to_utf8(*dir),
+            LOG_TRACE(SERVICE_EFSRV, "[FS-DIAG] open dir path={} process={}", common::ucs2_to_utf8(*dir),
                 dir_own_pr ? dir_own_pr->name() : "?");
         }
 
@@ -104,7 +104,9 @@ namespace eka2l1 {
 
         if (attrib_raw & epoc::fs::entry_att_allow_uid) {
             attrib |= io_attrib_allow_uid;
-            if (!(attrib_raw & epoc::fs::entry_att_dir)) {
+            // AllowUid requests UID information; it does not exclude folders.
+            // Only a non-null UID filter restricts enumeration to files.
+            if (utype->uid1 || utype->uid2 || utype->uid3) {
                 attrib &= ~io_attrib_include_dir;
             }
         }
@@ -117,7 +119,7 @@ namespace eka2l1 {
 
         if (!node->vfs_node) {
             if (dir_contact_diag) {
-                LOG_ERROR(SERVICE_EFSRV, "[FS-DIAG] open dir FAILED path={} err=path_not_found(-12) process={}",
+                LOG_TRACE(SERVICE_EFSRV, "[FS-DIAG] open dir FAILED path={} err=path_not_found(-12) process={}",
                     common::ucs2_to_utf8(*dir), dir_own_pr ? dir_own_pr->name() : "?");
             }
 
@@ -127,7 +129,7 @@ namespace eka2l1 {
         }
 
         if (dir_contact_diag) {
-            LOG_ERROR(SERVICE_EFSRV, "[FS-DIAG] open dir ok path={} process={}", common::ucs2_to_utf8(*dir),
+            LOG_TRACE(SERVICE_EFSRV, "[FS-DIAG] open dir ok path={} process={}", common::ucs2_to_utf8(*dir),
                 dir_own_pr ? dir_own_pr->name() : "?");
         }
 

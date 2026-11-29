@@ -258,6 +258,10 @@ namespace eka2l1 {
         case epoc::mmf_state_playing:
         case epoc::mmf_state_tone_playing:
             stream_ = drivers::new_dsp_out_stream(drv, drivers::dsp_stream_backend::dsp_stream_backend_ffmpeg);
+            if (!stream_) {
+                LOG_ERROR(SERVICE_MMFAUD, "No DSP output stream backend is available");
+                return;
+            }
             stream_->set_properties(freq_enum_to_number(static_cast<epoc::mmf_sample_rate>(conf_.rate_)),
                 static_cast<std::uint8_t>(conf_.channels_));
 
@@ -300,6 +304,10 @@ namespace eka2l1 {
 
         case epoc::mmf_state_recording:
             stream_ = drivers::new_dsp_in_stream(drv, drivers::dsp_stream_backend::dsp_stream_backend_ffmpeg);
+            if (!stream_) {
+                LOG_ERROR(SERVICE_MMFAUD, "No DSP input stream backend is available");
+                return;
+            }
             stream_->set_properties(freq_enum_to_number(static_cast<epoc::mmf_sample_rate>(conf_.rate_)),
                 static_cast<std::uint8_t>(conf_.channels_));
 
@@ -1128,6 +1136,9 @@ namespace eka2l1 {
         if ((ver == epocver::epoc91) || (ver == epocver::epoc93fp1) || (ver == epocver::epoc93fp2) || (ver == epocver::epoc94)) {
             switch (ctx->msg->function) {
             case epoc::mmf_dev_init0:
+            case epoc::mmf_dev_init1:
+                // The UID overload selects a handset hardware device. Our
+                // software backend supplies the same state-based stream.
                 init0(ctx);
                 break;
 

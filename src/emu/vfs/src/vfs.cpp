@@ -1276,8 +1276,26 @@ namespace eka2l1 {
         return std::nullopt;
     }
 
+    void io_system::set_file_override(const std::u16string &vir_path, const std::u16string &host_path) {
+        const std::lock_guard<std::mutex> guard(access_lock);
+        file_overrides[common::lowercase_ucs2_string(vir_path)] = host_path;
+    }
+
+    void io_system::clear_file_override(const std::u16string &vir_path) {
+        const std::lock_guard<std::mutex> guard(access_lock);
+        file_overrides.erase(common::lowercase_ucs2_string(vir_path));
+    }
+
     std::unique_ptr<file> io_system::open_file(utf16_str vir_path, int mode) {
         const std::lock_guard<std::mutex> guard(access_lock);
+
+        auto override_ite = file_overrides.find(common::lowercase_ucs2_string(vir_path));
+        if (override_ite != file_overrides.end()) {
+            auto f = std::make_unique<physical_file>(vir_path, override_ite->second, mode);
+            if (f && f->is_open()) {
+                return f;
+            }
+        }
 
         for (auto &[id, fs] : filesystems) {
             if (auto f = fs->open_file(vir_path, mode)) {

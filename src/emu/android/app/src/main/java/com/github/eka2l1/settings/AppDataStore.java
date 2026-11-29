@@ -103,8 +103,8 @@ public class AppDataStore extends PreferenceDataStore {
 
     @Override
     public long getLong(String key, long defValue) {
-        Long v = (Long) configMap.get(key);
-        return v != null ? v : defValue;
+        Object value = configMap.get(key);
+        return value instanceof Number ? ((Number) value).longValue() : defValue;
     }
 
     @Override
@@ -152,6 +152,10 @@ public class AppDataStore extends PreferenceDataStore {
     @Override
     public void putStringSet(String key, Set<String> values) {
         configMap.put(key, values);
+    }
+
+    public void remove(String key) {
+        configMap.remove(key);
     }
 
     public void putArrayList(String key, ArrayList<?> values) {

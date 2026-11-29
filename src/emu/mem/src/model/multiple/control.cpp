@@ -86,7 +86,11 @@ namespace eka2l1::mem {
         }
 
         auto switch_page_table = [=](page_directory *target_dir) {
-            if (tab) {
+            // idx_ describes the table's last virtual slot, but a table can be
+            // attached to several address spaces. Do not clear that slot from
+            // a target directory unless it actually contains this table: it
+            // may contain the ROM table belonging to that address space.
+            if (tab && target_dir->get_page_table_from_index(last_off) == tab) {
                 target_dir->set_page_table(last_off, nullptr);
             }
 

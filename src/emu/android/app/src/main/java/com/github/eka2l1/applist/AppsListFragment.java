@@ -62,6 +62,7 @@ import androidx.recyclerview.widget.RecyclerView;
 import com.github.eka2l1.R;
 import com.github.eka2l1.config.ConfigFragment;
 import com.github.eka2l1.config.ProfilesFragment;
+import com.github.eka2l1.emu.Constants;
 import com.github.eka2l1.emu.Emulator;
 import com.github.eka2l1.emu.EmulatorActivity;
 import com.github.eka2l1.info.AboutDialogFragment;
@@ -581,6 +582,18 @@ public class AppsListFragment extends Fragment {
         } else if (itemId == R.id.action_switch_devices) {
             SwitchDevicesAlert.newInstance()
                     .show(getParentFragmentManager(), "alert_switch_devices");
+        } else if (itemId == R.id.action_boot_phone) {
+            // The native side reads the boot mode during process startup, so the
+            // app must restart. The one-shot flag makes only that restart open the
+            // phone shell; a normal launcher start still shows the app list.
+            AppDataStore dataStore = AppDataStore.getAndroidStore();
+            dataStore.putLong(Constants.PREF_PENDING_PHONE_BOOT_AT, System.currentTimeMillis());
+            if (!dataStore.save()) {
+                Toast.makeText(requireContext(), R.string.error, Toast.LENGTH_SHORT).show();
+                return super.onOptionsItemSelected(item);
+            }
+            Emulator.setPhoneBootConfigured(true);
+            AppUtils.restart(requireContext());
         }
         return super.onOptionsItemSelected(item);
     }

@@ -433,7 +433,7 @@ void applist_widget::reload_whole_list() {
                 scanning_done_evt_.set();
                 return;
             }
-            std::vector<eka2l1::apa_app_registry> &registries = lister_->get_registerations();
+            std::vector<eka2l1::apa_app_registry> registries = lister_->get_registerations();
             exit_mutex_.unlock();
 
             for (std::size_t i = 0; i < registries.size(); i++) {
@@ -491,7 +491,7 @@ eka2l1::apa_app_registry *applist_widget::get_registry_from_widget_item(applist_
         return nullptr;
     }
 
-    std::vector<eka2l1::apa_app_registry> &registries = lister_->get_registerations();
+    std::vector<eka2l1::apa_app_registry> registries = lister_->get_registerations();
 
     if (registries.size() <= item->registry_index_) {
         return nullptr;

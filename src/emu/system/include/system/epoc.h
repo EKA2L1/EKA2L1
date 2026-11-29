@@ -150,6 +150,11 @@ namespace eka2l1 {
         void startup();
         bool load(const std::u16string &path, const std::u16string &cmd_arg);
 
+        // Start the ROM's native S60 shell/boot service plan. The config's
+        // native_phone_boot must already be set (services are registered during
+        // set_device), so frontends call this only after a phone-mode reset.
+        void boot_phone();
+
         int loop();
 
         void do_state(common::chunkyseri &seri);
