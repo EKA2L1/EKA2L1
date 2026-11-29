@@ -17,6 +17,7 @@
  * along with this program. If not, see <http://www.gnu.org/licenses/>.
  */
 
+#include <common/path_types.h>
 #include <system/devices.h>
 #include <system/installation/firmware.h>
 #include <system/software.h>
@@ -38,13 +39,9 @@
 #include <fat/fat.h>
 
 namespace eka2l1 {
-    static void extract_file(Fat::Image &img, Fat::Entry &entry, const std::string &path) {
+    static void extract_file(Fat::Image &img, Fat::Entry &entry, const host_path &path) {
         const std::u16string filename_16 = entry.get_filename();
-        std::string filename = eka2l1::add_path(path, common::ucs2_to_utf8(filename_16));
-
-        if (common::is_platform_case_sensitive()) {
-            filename = common::lowercase_string(filename);
-        }
+        host_path filename(path.resolve_guest(guest_path(filename_16)));
 
         common::wo_std_file_stream f(filename, true);
 
@@ -69,7 +66,7 @@ namespace eka2l1 {
         }
     }
 
-    static void extract_directory(Fat::Image &img, Fat::Entry mee, std::string dir_path) {
+    static void extract_directory(Fat::Image &img, Fat::Entry mee, host_path dir_path) {
         common::create_directories(dir_path);
 
         while (img.get_next_entry(mee)) {
@@ -83,11 +80,7 @@ namespace eka2l1 {
 
                     auto dir_name = mee.get_filename();
 
-                    if (common::is_platform_case_sensitive()) {
-                        dir_name = common::lowercase_ucs2_string(dir_name);
-                    }
-
-                    extract_directory(img, baby, dir_path + common::ucs2_to_utf8(dir_name) + "\\");
+                    extract_directory(img, baby, dir_path.resolve_guest(guest_path(dir_name)));
                 }
             }
 
@@ -97,8 +90,8 @@ namespace eka2l1 {
         }
     }
 
-    static device_installation_error dump_data_from_fpsx(loader::firmware::fpsx_header &header, common::ro_stream &stream, const std::string &drives_c_path,
-        const std::string &drives_z_path, const std::string &rom_resident_path,
+    static device_installation_error dump_data_from_fpsx(loader::firmware::fpsx_header &header, common::ro_stream &stream, const host_path &drives_c_path,
+        const host_path &drives_z_path, const host_path &rom_resident_path,
         progress_changed_callback progress_cb, cancel_requested_callback cancel_cb) {
         if (header.type_ == loader::firmware::FPSX_TYPE_INVALID) {
             if (progress_cb)
@@ -113,8 +106,8 @@ namespace eka2l1 {
         std::vector<char> buf;
 
         if (header.type_ == loader::firmware::FPSX_TYPE_CORE) {
-            const std::string rom_path = eka2l1::add_path(rom_resident_path, "SYM_TEMP.ROM");
-            const std::string rom_final_path = eka2l1::add_path(rom_resident_path, "SYM.ROM");
+            const host_path rom_path(eka2l1::add_path(rom_resident_path, "SYM_TEMP.ROM"));
+            const host_path rom_final_path(eka2l1::add_path(rom_resident_path, "SYM.ROM"));
 
             {
                 common::wo_std_file_stream rom_stream(rom_path, true);
@@ -198,7 +191,7 @@ namespace eka2l1 {
             }
         }
 
-        std::string image_path = eka2l1::add_path(rom_resident_path, "TEMP.IMG");
+        host_path image_path(eka2l1::add_path(rom_resident_path, "TEMP.IMG"));
 
         {
             common::wo_std_file_stream rom_stream(image_path, true);
@@ -263,7 +256,7 @@ namespace eka2l1 {
                     return static_cast<std::uint32_t>(stream->tell());
                 });
 
-            std::string fat_dump_base;
+            host_path fat_dump_base;
             fat_dump_base = drives_c_path;
 
             Fat::Entry bootstrap_entry;
@@ -287,27 +280,17 @@ namespace eka2l1 {
         return device_installation_none;
     }
 
-    device_installation_error install_firmware(device_manager *dvcmngr, const std::string &vpl_path,
-        const std::string &storage_path, const std::string &rom_resident_path, const bool isolate_drives,
-        device_firmware_choose_variant_callback choose_callback, progress_changed_callback progress_callback,
-        cancel_requested_callback cancel_callback) {
-        std::string cur_dir;
-        if (!common::get_current_directory(cur_dir)) {
-            LOG_ERROR(SYSTEM, "Can't get current directory!");
-            return device_installation_general_failure;
-        }
+    static bool is_installed_file_subtype(const char *sub_type) {
+        return (common::compare_ignore_case(sub_type, "Mcu") == 0) || (common::compare_ignore_case(sub_type, "Ppm") == 0)
+            || (common::compare_ignore_case(sub_type, "Content") == 0)
+            || (common::compare_ignore_case(sub_type, "MemoryCardContent") == 0);
+    }
 
-        const std::string full_vpl = eka2l1::absolute_path(vpl_path, cur_dir);
-        const std::string full_folder = eka2l1::file_directory(full_vpl);
-
-        common::ro_std_file_stream doc_stream(full_vpl, true);
-
-        std::vector<std::uint8_t> temp_buf;
-        temp_buf.resize(doc_stream.size());
-        doc_stream.read(temp_buf.data(), temp_buf.size());
+    device_installation_error read_firmware_variants(const std::vector<char> &vpl_content, std::vector<firmware_variant_info> &variants) {
+        variants.clear();
 
         pugi::xml_document document;
-        const pugi::xml_parse_result parse_result = document.load_buffer(temp_buf.data(), temp_buf.size());
+        const pugi::xml_parse_result parse_result = document.load_buffer(vpl_content.data(), vpl_content.size());
 
         if (!parse_result) {
             LOG_ERROR(SYSTEM, "VPL file parse failed, description: {}", parse_result.description());
@@ -320,98 +303,106 @@ namespace eka2l1 {
             return device_installation_vpl_file_invalid;
         }
 
-        auto all_variants = variant_list.children("Variant");
-        std::vector<std::string> all_variant_strings;
-
-        for (auto &variant : all_variants) {
+        for (pugi::xml_node variant : variant_list.children("Variant")) {
             pugi::xml_node variant_identification = variant.child("VariantIdentification");
             if (!variant_identification) {
                 LOG_ERROR(SYSTEM, "VPL variant does not contain identification!");
                 return device_installation_vpl_file_invalid;
             }
 
-            // Get description string
             pugi::xml_node variant_id_des = variant_identification.child("Description");
             if (!variant_id_des) {
                 LOG_ERROR(SYSTEM, "VPL variant does not contain product description");
                 return device_installation_vpl_file_invalid;
             }
 
-            std::string des_string = variant_id_des.first_child().value();
+            firmware_variant_info info;
+            info.description = variant_id_des.child_value();
+
             if (auto firm_code = variant_identification.child("ProductCode")) {
-                des_string += " (" + std::string(firm_code.first_child().value()) + ")";
+                info.description += " (" + std::string(firm_code.child_value()) + ")";
             }
 
-            all_variant_strings.push_back(des_string);
+            pugi::xml_node file_list = variant.child("FileList");
+            if (!file_list) {
+                LOG_ERROR(SYSTEM, "VPL variant unable to load FileList node!");
+                return device_installation_vpl_file_invalid;
+            }
+
+            for (pugi::xml_node file_node : file_list.children("File")) {
+                if (common::compare_ignore_case(file_node.child_value("FileType"), "Binary") != 0) {
+                    continue;
+                }
+
+                const char *sub_type = file_node.child_value("FileSubType");
+                const char *name = file_node.child_value("Name");
+
+                if (!is_installed_file_subtype(sub_type) || !*name) {
+                    continue;
+                }
+
+                info.files.push_back(name);
+                info.file_weights.push_back((common::compare_ignore_case(sub_type, "Mcu") == 0) ? 2 : 1);
+            }
+
+            variants.push_back(std::move(info));
         }
 
-        const int variant_index = choose_callback(all_variant_strings);
-        if ((variant_index >= all_variant_strings.size()) || (variant_index < 0)) {
+        return device_installation_none;
+    }
+
+    device_installation_error install_firmware(device_manager *dvcmngr, const host_path &vpl_path,
+        const host_path &storage_path, const host_path &rom_resident_path, const bool isolate_drives,
+        device_firmware_choose_variant_callback choose_callback, progress_changed_callback progress_callback,
+        cancel_requested_callback cancel_callback) {
+        host_path cur_dir;
+        if (!common::get_current_directory(cur_dir)) {
+            LOG_ERROR(SYSTEM, "Can't get current directory!");
+            return device_installation_general_failure;
+        }
+
+        const host_path full_vpl(eka2l1::absolute_path(vpl_path, cur_dir));
+        const host_path full_folder(eka2l1::file_directory(full_vpl));
+
+        common::ro_std_file_stream doc_stream(full_vpl, true);
+        if (!doc_stream.valid()) {
+            return device_installation_vpl_file_invalid;
+        }
+
+        std::vector<char> vpl_content(doc_stream.size());
+        doc_stream.read(vpl_content.data(), vpl_content.size());
+
+        std::vector<firmware_variant_info> variants;
+        const device_installation_error read_result = read_firmware_variants(vpl_content, variants);
+
+        if (read_result != device_installation_none) {
+            return read_result;
+        }
+
+        std::vector<std::string> all_variant_strings;
+        for (const firmware_variant_info &variant : variants) {
+            all_variant_strings.push_back(variant.description);
+        }
+
+        const int variant_index = choose_callback ? choose_callback(all_variant_strings) : 0;
+        if ((variant_index < 0) || (static_cast<std::size_t>(variant_index) >= variants.size())) {
             LOG_ERROR(SYSTEM, "Invalid variant index!");
             return device_installation_general_failure;
         }
 
-        pugi::xml_node final_variant;
-        int i = 0;
+        const firmware_variant_info &final_variant = variants[variant_index];
 
-        for (auto &variant : all_variants) {
-            if (i == variant_index) {
-                final_variant = variant;
-            } else {
-                i++;
-            }
-        }
-
-        if (!final_variant) {
-            LOG_ERROR(SYSTEM, "Can't find variant for some reason!");
-            return device_installation_general_failure;
-        }
-
-        // Get file list. And we only want to grab file with the following subtype:
-        // MCU, PPM, Content (Internal drive), MemoryCardContent
-        pugi::xml_node file_list = final_variant.child("FileList");
-        if (!file_list) {
-            LOG_ERROR(SYSTEM, "VPL variant unable to load FileList node!");
-            return device_installation_vpl_file_invalid;
-        }
-
-        std::vector<std::string> filenames;
+        std::vector<host_path> filenames;
         int average_progress_max = 0;
 
-        auto file_nodes = file_list.children("File");
-        for (auto &file_node : file_nodes) {
-            pugi::xml_node type_of_file = file_node.child("FileType");
-            if (!type_of_file || (common::compare_ignore_case(type_of_file.first_child().value(), "Binary") != 0)) {
+        for (std::size_t i = 0; i < final_variant.files.size(); i++) {
+            const host_path full_fpsx_path(eka2l1::add_path(full_folder, final_variant.files[i]));
+            if (!common::exists(full_fpsx_path)) {
                 continue;
             }
 
-            std::string file_sub_type;
-            pugi::xml_node file_subtype_node = file_node.child("FileSubType");
-            if (!file_subtype_node) {
-                continue;
-            }
-
-            file_sub_type = file_subtype_node.first_child().value();
-
-            if ((common::compare_ignore_case(file_sub_type.c_str(), "Mcu") == 0) || (common::compare_ignore_case(file_sub_type.c_str(), "Ppm") == 0) || (common::compare_ignore_case(file_sub_type.c_str(), "Content") == 0) || (common::compare_ignore_case(file_sub_type.c_str(), "MemoryCardContent") == 0)) {
-                // Get the filename
-                pugi::xml_node fname = file_node.child("Name");
-                if (!fname) {
-                    continue;
-                }
-
-                const std::string full_fpsx_path = eka2l1::add_path(full_folder, fname.first_child().value());
-                if (!common::exists(full_fpsx_path)) {
-                    continue;
-                }
-
-                filenames.push_back(full_fpsx_path);
-                if (common::compare_ignore_case(file_sub_type.c_str(), "Mcu") == 0) {
-                    average_progress_max += 2;
-                } else {
-                    average_progress_max += 1;
-                }
-            }
+            filenames.push_back(full_fpsx_path);
+            average_progress_max += final_variant.file_weights[i];
         }
 
         if (average_progress_max == 0) {
@@ -419,12 +410,12 @@ namespace eka2l1 {
             return device_installation_vpl_file_invalid;
         }
 
-        const std::string drives_z_path = eka2l1::add_path(storage_path, "drives\\z\\");
-        const std::string drives_z_temp_path = eka2l1::add_path(drives_z_path, "temp\\");
+        const host_path drives_z_path(eka2l1::add_path(storage_path, "drives\\z\\"));
+        const host_path drives_z_temp_path(eka2l1::add_path(drives_z_path, "temp\\"));
 
         // Which folder drive C ends up in depends on the firmware code, known only
         // once drive Z has been dumped.
-        const std::string drives_c_temp_path = eka2l1::add_path(storage_path, "drives\\temp_c\\");
+        const host_path drives_c_temp_path(eka2l1::add_path(storage_path, "drives\\temp_c\\"));
         std::size_t so_far = 0;
 
         auto revert_temp = [&]() {
@@ -436,7 +427,7 @@ namespace eka2l1 {
         common::delete_folder(drives_c_temp_path);
 
         for (auto &fpsx_filename : filenames) {
-            common::ro_std_file_stream fpsx_file_stream(fpsx_filename, true);
+            common::ro_std_file_stream fpsx_file_stream(eka2l1::host_path{fpsx_filename}, true);
             std::optional<loader::firmware::fpsx_header> fpsx_head = loader::firmware::read_fpsx_header(
                 fpsx_file_stream);
 
@@ -477,7 +468,7 @@ namespace eka2l1 {
             return device_installation_determine_product_failure;
         }
 
-        const std::string current_temp_rom = eka2l1::add_path(rom_resident_path, "SYM.ROM");
+        const host_path current_temp_rom = eka2l1::add_path(rom_resident_path, "SYM.ROM");
 
         if (dvcmngr->get(firmcode)) {
             LOG_ERROR(SYSTEM, "The device already exists, revert all changes");
@@ -490,12 +481,13 @@ namespace eka2l1 {
         auto firmcode_low = common::lowercase_string(firmcode);
 
         // Rename temp folder to its product code
-        common::move_file(drives_z_temp_path, add_path(drives_z_path, firmcode_low + "\\"));
-        const add_device_error err_adddvc = dvcmngr->add_new_device(firmcode, model, manufacturer, ver, 0, isolate_drives);
+        common::move_file(drives_z_temp_path, eka2l1::host_path{add_path(drives_z_path, firmcode_low + "\\")});
+        const std::uint32_t machine_uid = loader::determine_rpkg_machine_uid(eka2l1::host_path{add_path(drives_z_path, firmcode_low + "\\")});
+        const add_device_error err_adddvc = dvcmngr->add_new_device(firmcode, model, manufacturer, ver, machine_uid, isolate_drives);
 
         if (err_adddvc != add_device_none) {
             LOG_ERROR(SYSTEM, "This device ({}) failed to be install, revert all changes", firmcode);
-            eka2l1::common::delete_folder(add_path(drives_z_path, firmcode_low + "\\"));
+            eka2l1::common::delete_folder(eka2l1::host_path{add_path(drives_z_path, firmcode_low + "\\")});
             common::delete_folder(drives_c_temp_path);
             eka2l1::common::remove(current_temp_rom);
 
@@ -503,15 +495,15 @@ namespace eka2l1 {
         }
 
         if (common::exists(drives_c_temp_path)) {
-            const std::string drives_c_final_path = eka2l1::add_path(storage_path,
+            const host_path drives_c_final_path = eka2l1::add_path(storage_path,
                 device_drive_folder(firmcode, isolate_drives, drive_c));
 
             common::copy_folder(drives_c_temp_path, drives_c_final_path, 0);
             common::delete_folder(drives_c_temp_path);
         }
 
-        const std::string target_rom_path = eka2l1::add_path(rom_resident_path, firmcode_low + "\\SYM.ROM");
-        common::create_directories(eka2l1::file_directory(target_rom_path));
+        const host_path target_rom_path(eka2l1::add_path(rom_resident_path, firmcode_low + "\\SYM.ROM"));
+        common::create_directories(eka2l1::host_path{eka2l1::file_directory(target_rom_path)});
         common::move_file(current_temp_rom, target_rom_path);
 
         if (progress_callback) {

@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
 #pragma once
 #include <control/api.h>
+#include <common/path_types.h>
 #include <functional>
 #include <memory>
 
@@ -18,8 +19,8 @@ namespace eka2l1::control {
 
     struct native_frontend {
         std::string platform;
-        std::string documents;
-        std::string log;
+        host_path documents;
+        host_path log;
         std::function<system *()> get_system;
         std::function<std::uint64_t()> frames;
         std::function<bool()> can_capture = [] { return true; };
@@ -29,6 +30,8 @@ namespace eka2l1::control {
         std::function<void(bool)> pause;
         std::function<void(native_change)> changed;
         std::function<void(const double *)> acceleration;
+        // Runs blocking work such as a package install whose prompts the frontend answers on its own UI thread.
+        std::function<void(const std::function<void()> &)> run_blocking = [](const std::function<void()> &work) { work(); };
     };
 
     class native_backend {

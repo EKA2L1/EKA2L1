@@ -18,6 +18,7 @@
  * along with this program. If not, see <http://www.gnu.org/licenses/>.
  */
 
+#include <common/path_types.h>
 #include <algorithm>
 #include <atomic>
 #include <cstring>
@@ -52,6 +53,7 @@
 #include <mem/mem.h>
 #include <mem/page.h>
 #include <mem/ptr.h>
+#include <utils/err.h>
 #include <vfs/vfs.h>
 
 #include <loader/e32img.h>
@@ -108,6 +110,9 @@ namespace eka2l1 {
 
     void kernel_system::wipeout() {
         wiping_ = true;
+        queued_boot_servers_.clear();
+        starting_boot_server_ = 0;
+        processes_awaiting_boot_.clear();
         timing_->remove_event(realtime_ipc_signal_evt_);
 
 #define OBJECT_CONTAINER_CLEANUP(container) \
@@ -522,7 +527,7 @@ namespace eka2l1 {
         static constexpr std::size_t SPACE_RESERVED_START_OFFSET = 0x2000000;
 
         // Create kernel process. This process will be forever queued
-        nanokern_pr_ = create<kernel::process>(mem_, KERN_PROCESS_NAME, KERN_EXE_NAME, u"");
+        nanokern_pr_ = create<kernel::process>(mem_, KERN_PROCESS_NAME, guest_path(KERN_EXE_NAME), u"");
         if (nanokern_pr_) {
             nanokern_pr_->set_is_kernel_process(true);
 
@@ -1002,15 +1007,10 @@ namespace eka2l1 {
     }
 
     // We can support also ELF!
-    process_ptr kernel_system::spawn_new_process(const std::u16string &path, const std::u16string &cmd_arg, const kernel::uid promised_uid3,
-        const std::uint32_t stack_size) {
-        // Temporary probe for the baksrvs summon that freezes Search's startup. Only this process
-        // is traced: spawning happens for every app launch and would otherwise flood the log.
-        const std::string probe_name = eka2l1::replace_extension(eka2l1::filename(common::ucs2_to_utf8(path)), "");
-        const bool probe_enabled = (common::lowercase_string(probe_name) == "baksrvs");
-
-        if (probe_enabled) {
-            LOG_TRACE(KERNEL, "[SPAWN-DIAG] {}: enter, path={}", probe_name, common::ucs2_to_utf8(path));
+    process_ptr kernel_system::spawn_new_process(const guest_path &path, const std::u16string &cmd_arg, const kernel::uid promised_uid3,
+        const std::uint32_t stack_size, int *error) {
+        if (error) {
+            *error = epoc::error_not_found;
         }
 
         if (path == kernel::BRIDAGED_EXECUTABLE_NAME) {
@@ -1020,23 +1020,18 @@ namespace eka2l1 {
 
         // NOTE: Workaround for launching game on S^3 or more with keeping the path same for both applist and system calls
         // For ID3works games
-        std::u16string corrected_path = path;
+        guest_path corrected_path(path);
 
         if (get_epoc_version() >= epocver::epoc95) {
             auto root_path = eka2l1::root_path(corrected_path, true);
             auto rel_path = eka2l1::file_directory(corrected_path, true);
             if (!root_path.empty() && (root_path == rel_path)) {
-                corrected_path.erase(corrected_path.begin() + 2);
+                corrected_path.erase(2, 1);
             }
         }
 
-        std::u16string full_path;
+        guest_path full_path;
         auto imgs = lib_mngr_->try_search_and_parse(corrected_path, &full_path);
-
-        if (probe_enabled) {
-            LOG_TRACE(KERNEL, "[SPAWN-DIAG] {}: image parsed, e32={} rom={}", probe_name, static_cast<bool>(imgs.first),
-                static_cast<bool>(imgs.second));
-        }
 
         if (!imgs.first && !imgs.second) {
             return nullptr;
@@ -1050,10 +1045,6 @@ namespace eka2l1 {
 
         if (!pr) {
             return nullptr;
-        }
-
-        if (probe_enabled) {
-            LOG_TRACE(KERNEL, "[SPAWN-DIAG] {}: process object created", probe_name);
         }
 
         codeseg_ptr cs = nullptr;
@@ -1111,23 +1102,78 @@ namespace eka2l1 {
             return nullptr;
         }
 
+        if (cs->fixed_data_owner()) {
+            if (error) {
+                *error = epoc::error_already_exists;
+            }
+            destroy(pr);
+            return nullptr;
+        }
+
         LOG_TRACE(KERNEL, "Spawned process: {}, entry point = 0x{:X}", process_name, cs->get_code_run_addr(&(*pr)));
         
         if (eka2l1::has_root_name(path, true)) {
             cs->set_full_path(path);
         }
 
-        if (probe_enabled) {
-            LOG_TRACE(KERNEL, "[SPAWN-DIAG] {}: codeseg loaded, constructing process", probe_name);
-        }
-
         pr->construct_with_codeseg(cs, new_stack_size, heap_min, heap_max, pri);
 
-        if (probe_enabled) {
-            LOG_TRACE(KERNEL, "[SPAWN-DIAG] {}: spawn complete", probe_name);
+        return pr;
+    }
+
+    bool kernel_system::start_boot_server(const guest_path &path, const bool wait_for_start) {
+        if (starting_boot_server_) {
+            queued_boot_servers_.emplace_back(path, wait_for_start);
+            return true;
         }
 
-        return pr;
+        process_ptr server_process = spawn_new_process(path);
+        if (!server_process) {
+            return false;
+        }
+
+        if (wait_for_start) {
+            starting_boot_server_ = server_process->unique_id();
+        }
+
+        if (!server_process->run()) {
+            starting_boot_server_ = 0;
+            return false;
+        }
+        return true;
+    }
+
+    bool kernel_system::run_after_boot_servers(process_ptr pr) {
+        if (!starting_boot_server_) {
+            return pr->run();
+        }
+
+        processes_awaiting_boot_.push_back(pr->unique_id());
+        return true;
+    }
+
+    void kernel_system::boot_server_settled(kernel::process *server_process) {
+        if (!starting_boot_server_ || (server_process->unique_id() != starting_boot_server_)) {
+            return;
+        }
+
+        starting_boot_server_ = 0;
+
+        while (!starting_boot_server_ && !queued_boot_servers_.empty()) {
+            const auto [next, wait_for_start] = std::move(queued_boot_servers_.front());
+            queued_boot_servers_.erase(queued_boot_servers_.begin());
+            start_boot_server(next, wait_for_start);
+        }
+
+        if (starting_boot_server_) {
+            return;
+        }
+
+        for (const kernel::uid waiting : std::exchange(processes_awaiting_boot_, {})) {
+            if (kernel::process *pr = get_by_id<kernel::process>(waiting)) {
+                pr->run();
+            }
+        }
     }
 
     int kernel_system::close(std::uint32_t handle) {
@@ -1507,8 +1553,8 @@ namespace eka2l1 {
         return thr_sch_->should_terminate();
     }
 
-    bool kernel_system::map_rom(const mem::vm_address addr, const std::string &path) {
-        const std::size_t rom_size = common::file_size(path);
+    bool kernel_system::map_rom(const mem::vm_address addr, const host_path &path) {
+        const std::size_t rom_size = common::file_size(eka2l1::host_path{path});
 
         // The multiple model needs padding before an unaligned ROM base.
         mem::vm_address chunk_base = addr;

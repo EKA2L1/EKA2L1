@@ -19,6 +19,7 @@
  */
 
 #pragma once
+#include <common/path_types.h>
 
 #include <common/linked.h>
 #include <kernel/kernel_obj.h>
@@ -55,7 +56,7 @@ namespace eka2l1::kernel {
     }
 
     struct codeseg_create_info {
-        std::u16string full_path;
+        guest_path full_path;
 
         std::uint32_t uids[3];
         std::uint32_t code_base = 0;
@@ -145,7 +146,7 @@ namespace eka2l1::kernel {
         std::uint32_t exception_descriptor;
 
         // Full path (if there is)
-        std::u16string full_path;
+        guest_path full_path;
 
         std::vector<std::uint32_t> export_table;
         std::vector<codeseg_dependency_info> dependencies;
@@ -166,6 +167,8 @@ namespace eka2l1::kernel {
         std::vector<std::uint64_t> relocation_list;
         std::uint32_t hash_;
 
+        // Ordinals whose export holds an absolute address set by set_export.
+        std::vector<bool> absolute_exports_;
         bool patched_{ false };
         bool ep_disabled_{ false };
         bool hash_inited_{ false };
@@ -216,6 +219,9 @@ namespace eka2l1::kernel {
 
         codeseg_state state_with(kernel::process *foe);
 
+        // The process holding this executable's fixed data address, which admits one instance. Null when the data is not fixed.
+        kernel::process *fixed_data_owner();
+
         void deref(kernel::thread *foe_thread);
 
         /*! \brief Add new dependency.
@@ -232,11 +238,11 @@ namespace eka2l1::kernel {
 
         bool eligible_for_codeseg_reuse();
 
-        void set_full_path(const std::u16string &seg_full_path) {
+        void set_full_path(const guest_path &seg_full_path) {
             full_path = seg_full_path;
         }
 
-        std::u16string get_full_path() {
+        guest_path get_full_path() {
             return full_path;
         }
 

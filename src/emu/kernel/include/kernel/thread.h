@@ -221,6 +221,10 @@ namespace eka2l1 {
 
             int sleep_level;
 
+            std::uint32_t clock_poll_source = 0;
+            std::uint64_t clock_poll_value = 0;
+            std::uint32_t clock_poll_repeats = 0;
+
             entity_exit_type exit_type;
             std::u16string exit_category;
 
@@ -314,6 +318,11 @@ namespace eka2l1 {
                 return time;
             }
 
+            int get_execution_budget() const {
+                // A lone expired thread can run without losing its pending rotation.
+                return time ? time : timeslice;
+            }
+
             explicit thread();
 
             explicit thread(kernel_system *kern, memory_system *mem, ntimer *timing)
@@ -360,6 +369,11 @@ namespace eka2l1 {
             bool sleep(std::uint32_t ussecs);
             bool sleep_nof(eka2l1::ptr<epoc::request_status> sts, std::uint32_t mssecs);
 
+            // Returns now_us / period_us. A thread that keeps reading an unchanged value is
+            // spinning on the clock: it sleeps to the next period boundary and gets that value.
+            std::uint64_t poll_clock(const std::uint32_t source, const std::uint64_t now_us, const std::uint64_t period_us);
+
+            // Caller must hold the kernel lock from thread lookup through notification.
             void notify_sleep(const int errcode);
 
             bool stop();
@@ -370,6 +384,7 @@ namespace eka2l1 {
 
             void real_time_active_begin();
             void real_time_active_end();
+            void cancel_wait_object();
             void handle_wait_object_timeout();
 
             std::uint64_t get_real_active_time() const {

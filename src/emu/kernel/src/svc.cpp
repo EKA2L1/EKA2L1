@@ -22,6 +22,7 @@
 #include <cstdio>
 #include <string>
 
+#include <common/path_types.h>
 #include <common/uid.h>
 #include <utils/chunk.h>
 #include <utils/des.h>
@@ -87,8 +88,8 @@ namespace eka2l1::epoc {
         return nullptr;
     }
 
-    static bool find_rom_entry_containing_addr(const loader::rom_dir &dir, const std::u16string &path_so_far,
-        const std::uint32_t addr, std::u16string &result) {
+    static bool find_rom_entry_containing_addr(const loader::rom_dir &dir, const guest_path &path_so_far,
+        const std::uint32_t addr, guest_path &result) {
         static constexpr std::uint8_t FILE_ATTRIB_DIR = 0x10;
 
         for (const auto &entry : dir.entries) {
@@ -111,7 +112,7 @@ namespace eka2l1::epoc {
         return false;
     }
 
-    static std::optional<std::u16string> get_dll_full_path(kernel_system *kern, const std::uint32_t addr) {
+    static std::optional<guest_path> get_dll_full_path(kernel_system *kern, const std::uint32_t addr) {
         codeseg_ptr ss = get_codeseg_from_addr(kern, kern->crr_process(), addr, true);
         if (ss) {
             return ss->get_full_path();
@@ -124,11 +125,11 @@ namespace eka2l1::epoc {
         // the address belongs to.
         loader::rom *rom_info = kern->get_rom_info();
         if (rom_info) {
-            std::u16string prefix(1, drive_to_char16(kern->get_lib_manager()->get_drive_rom()));
+            guest_path prefix(std::u16string(1, drive_to_char16(kern->get_lib_manager()->get_drive_rom())));
             prefix += u":\\";
 
             for (const auto &root : rom_info->root.root_dirs) {
-                std::u16string result;
+                guest_path result;
                 if (find_rom_entry_containing_addr(root.dir, prefix, addr, result)) {
                     return result;
                 }
@@ -275,7 +276,7 @@ namespace eka2l1::epoc {
         }
 
         epoc::des8 *des = name.get(cr_process);
-        const std::u16string full_path_u16 = pr_real->get_exe_path();
+        const guest_path full_path_u16(pr_real->get_exe_path());
 
         // Why???...
         const std::string full_path = common::ucs2_to_utf8(full_path_u16);
@@ -510,6 +511,11 @@ namespace eka2l1::epoc {
         data->set_length(crr_process, static_cast<std::uint32_t>(cmdline.length() << 1));
     }
 
+    BRIDGE_FUNC(std::uint32_t, process_flags, kernel::handle h) {
+        process_ptr pr = kern->get<kernel::process>(h);
+        return pr ? pr->get_flags() : 0;
+    }
+
     BRIDGE_FUNC(void, process_set_flags, kernel::handle h, std::uint32_t clear_mask, std::uint32_t set_mask) {
         process_ptr pr = kern->get<kernel::process>(h);
 
@@ -674,9 +680,21 @@ namespace eka2l1::epoc {
         return epoc::error_none;
     }
 
-    // Symbian 9.1 keys TLS by the DLL handle, like EKA1.
-    BRIDGE_FUNC(std::int32_t, dll_set_tls_no_uid, kernel::handle h, eka2l1::ptr<void> data_set) {
-        return dll_set_tls(kern, h, static_cast<std::int32_t>(h), data_set);
+    // Early Symbian 9.1 keys TLS by the DLL handle like EKA1; later 9.1 kernels already pass the DLL UID.
+    BRIDGE_FUNC(eka2l1::ptr<void>, dll_tls_v91, kernel::handle h, std::int32_t dll_uid) {
+        if (kern->get_lib_manager()->is_dll_tls_keyed_by_uid()) {
+            return dll_tls(kern, h, dll_uid);
+        }
+
+        return dll_tls_eka1(kern, h);
+    }
+
+    BRIDGE_FUNC(std::int32_t, dll_set_tls_v91, kernel::handle h, std::uint32_t uid_or_data, eka2l1::ptr<void> data_set) {
+        if (kern->get_lib_manager()->is_dll_tls_keyed_by_uid()) {
+            return dll_set_tls(kern, h, static_cast<std::int32_t>(uid_or_data), data_set);
+        }
+
+        return dll_set_tls(kern, h, static_cast<std::int32_t>(h), eka2l1::ptr<void>(uid_or_data));
     }
 
     BRIDGE_FUNC(void, dll_free_tls, kernel::handle h) {
@@ -687,7 +705,7 @@ namespace eka2l1::epoc {
     }
 
     BRIDGE_FUNC(void, dll_filename, std::int32_t entry_addr, eka2l1::ptr<epoc::des8> full_path_ptr) {
-        std::optional<std::u16string> dll_full_path = get_dll_full_path(kern, entry_addr);
+        std::optional<guest_path> dll_full_path = get_dll_full_path(kern, entry_addr);
 
         if (!dll_full_path) {
             LOG_WARN(KERNEL, "Unable to find DLL name for address: 0x{:x}", entry_addr);
@@ -706,7 +724,7 @@ namespace eka2l1::epoc {
     // whether the address could be attributed at all, and its callers branch on that
     // code: TExtendedLocale::GetLocaleDllName, and the SQL server on startup.
     BRIDGE_FUNC(std::int32_t, get_module_name_from_address, std::int32_t addr, eka2l1::ptr<epoc::des8> module_name_ptr) {
-        std::optional<std::u16string> full_path = get_dll_full_path(kern, addr);
+        std::optional<guest_path> full_path = get_dll_full_path(kern, addr);
 
         if (!full_path) {
             LOG_TRACE(KERNEL, "No module contains address 0x{:X}", static_cast<std::uint32_t>(addr));
@@ -1801,9 +1819,11 @@ namespace eka2l1::epoc {
         }
 
         if (timeout == -1) {
-            // Try lock
-            mut->try_wait(kern->crr_thread());
-            return epoc::error_none;
+            return mut->try_wait(kern->crr_thread()) ? epoc::error_none : epoc::error_timed_out;
+        }
+
+        if (timeout < -1) {
+            return epoc::error_argument;
         }
 
         mut->wait_for(timeout);
@@ -2113,7 +2133,7 @@ namespace eka2l1::epoc {
         kernel::codeseg *seg = pr->get_codeseg();
 
         const std::int32_t res = get_call_list_from_codeseg(seg, pr, total, list_ptr);
-        if ((res == 0) && (kern->get_epoc_version() < epocver::epoc10)) {
+        if ((res == 0) && (kern->get_epoc_version() < epocver::epoc95)) {
             seg->attached_report(pr);
         }
 
@@ -2255,8 +2275,8 @@ namespace eka2l1::epoc {
             return;
         }
 
-        const std::u16string lib_filename = lib->get_codeseg()->get_full_path();
-        path_to_fill->assign(kern->crr_process(), lib_filename);
+        const guest_path lib_filename = lib->get_codeseg()->get_full_path();
+        path_to_fill->assign(kern->crr_process(), lib_filename.utf16());
     }
     
     BRIDGE_FUNC(void, library_filename, kernel::handle h, epoc::des8 *path_to_fill) {
@@ -2266,7 +2286,7 @@ namespace eka2l1::epoc {
             return;
         }
 
-        const std::u16string lib_filename = lib->get_codeseg()->get_full_path();
+        const guest_path lib_filename = lib->get_codeseg()->get_full_path();
         path_to_fill->assign(kern->crr_process(), common::ucs2_to_utf8(lib_filename));
     }
 
@@ -2533,6 +2553,17 @@ namespace eka2l1::epoc {
         }
 
         return epoc::error_general;
+    }
+
+    BRIDGE_FUNC(std::uint32_t, thread_flags, kernel::handle h) {
+        thread_ptr thr = kern->get<kernel::thread>(h);
+
+        if (!thr) {
+            LOG_ERROR(KERNEL, "invalid thread handle 0x{:x}", h);
+            return 0;
+        }
+
+        return thr->get_flags();
     }
 
     BRIDGE_FUNC(void, thread_set_flags, kernel::handle h, std::uint32_t clear_mask, std::uint32_t set_mask) {
@@ -3028,25 +3059,30 @@ namespace eka2l1::epoc {
         timer->cancel_request();
     }
 
-    BRIDGE_FUNC(std::uint32_t, fast_counter) {
-        const std::uint64_t DEFAULT_FAST_COUNTER_PERIOD = (common::microsecs_per_sec / epoc::HIGH_RES_TIMER_HZ);
+    enum clock_poll_source : std::uint32_t {
+        CLOCK_POLL_FAST_COUNTER = 1,
+        CLOCK_POLL_NTICK_COUNT,
+        CLOCK_POLL_TICK_COUNT
+    };
 
-        ntimer *timing = kern->get_ntimer();
-        return static_cast<std::uint32_t>(timing->microseconds() / DEFAULT_FAST_COUNTER_PERIOD);
+    static std::uint64_t read_guest_clock(kernel_system *kern, const clock_poll_source source, const std::uint64_t hz) {
+        const std::uint64_t now_us = kern->get_ntimer()->microseconds();
+        const std::uint64_t period_us = common::microsecs_per_sec / hz;
+
+        kernel::thread *thr = kern->crr_thread();
+        return thr ? thr->poll_clock(source, now_us, period_us) : (now_us / period_us);
+    }
+
+    BRIDGE_FUNC(std::uint32_t, fast_counter) {
+        return static_cast<std::uint32_t>(read_guest_clock(kern, CLOCK_POLL_FAST_COUNTER, epoc::HIGH_RES_TIMER_HZ));
     }
 
     BRIDGE_FUNC(std::uint32_t, ntick_count) {
-        const std::uint64_t DEFAULT_NTICK_PERIOD = (common::microsecs_per_sec / epoc::NANOKERNEL_HZ);
-
-        ntimer *timing = kern->get_ntimer();
-        return static_cast<std::uint32_t>(timing->microseconds() / DEFAULT_NTICK_PERIOD);
+        return static_cast<std::uint32_t>(read_guest_clock(kern, CLOCK_POLL_NTICK_COUNT, epoc::NANOKERNEL_HZ));
     }
 
     BRIDGE_FUNC(std::uint32_t, tick_count) {
-        const std::uint64_t DEFAULT_TICK_PERIOD = (common::microsecs_per_sec / epoc::TICK_TIMER_HZ);
-
-        ntimer *timing = kern->get_ntimer();
-        const std::uint32_t count = static_cast<std::uint32_t>(timing->microseconds() / DEFAULT_TICK_PERIOD);
+        const std::uint32_t count = static_cast<std::uint32_t>(read_guest_clock(kern, CLOCK_POLL_TICK_COUNT, epoc::TICK_TIMER_HZ));
         const kernel::process *process = kern->crr_process();
         return process ? (count & process->get_tick_count_mask()) : count;
     }
@@ -3572,7 +3608,7 @@ namespace eka2l1::epoc {
     }
 
     BRIDGE_FUNC(void, user_svr_dll_filename, std::int32_t entry_addr, epoc::des16 *full_path_ptr) {
-        std::optional<std::u16string> dll_full_path = get_dll_full_path(kern, entry_addr);
+        std::optional<guest_path> dll_full_path = get_dll_full_path(kern, entry_addr);
 
         if (!dll_full_path) {
             LOG_WARN(KERNEL, "Unable to find DLL name for address: 0x{:x}", entry_addr);
@@ -3580,7 +3616,7 @@ namespace eka2l1::epoc {
         }
 
         LOG_TRACE(KERNEL, "Find DLL for address 0x{:x} with name: {}", static_cast<std::uint32_t>(entry_addr), common::ucs2_to_utf8(*dll_full_path));
-        full_path_ptr->assign(kern->crr_process(), dll_full_path.value());
+        full_path_ptr->assign(kern->crr_process(), dll_full_path->utf16());
     }
 
     // NOTE(pent0): This call may be slow when the OS kernel is crowded.
@@ -3638,8 +3674,8 @@ namespace eka2l1::epoc {
             return;
         }
 
-        const std::u16string process_filename = pr->get_codeseg()->get_full_path();
-        path_to_fill->assign(kern->crr_process(), process_filename);
+        const guest_path process_filename = pr->get_codeseg()->get_full_path();
+        path_to_fill->assign(kern->crr_process(), process_filename.utf16());
     }
 
     std::int32_t chunk_create_eka1(kernel_system *kern, const std::uint32_t attribute, epoc::eka1_executor *create_info,
@@ -6059,6 +6095,7 @@ namespace eka2l1::epoc {
         BRIDGE_REGISTER(0x1A, process_exit_category),
         BRIDGE_REGISTER(0x1B, process_priority),
         BRIDGE_REGISTER(0x1C, process_set_priority),
+        BRIDGE_REGISTER(0x1D, process_flags),
         BRIDGE_REGISTER(0x1E, process_set_flags),
         BRIDGE_REGISTER(0x1F, semaphore_wait),
         BRIDGE_REGISTER(0x20, semaphore_signal),
@@ -6073,6 +6110,7 @@ namespace eka2l1::epoc {
         BRIDGE_REGISTER(0x29, thread_suspend),
         BRIDGE_REGISTER(0x2A, thread_priority),
         BRIDGE_REGISTER(0x2B, thread_set_priority),
+        BRIDGE_REGISTER(0x2E, thread_flags),
         BRIDGE_REGISTER(0x2F, thread_set_flags),
         BRIDGE_REGISTER(0x30, thread_request_count),
         BRIDGE_REGISTER(0x31, thread_exit_type),
@@ -6104,6 +6142,7 @@ namespace eka2l1::epoc {
         BRIDGE_REGISTER(0x5E, is_exception_handled),
         BRIDGE_REGISTER(0x5F, process_get_memory_info),
         BRIDGE_REGISTER(0x60, library_get_memory_info),
+        BRIDGE_REGISTER(0x63, library_type),
         BRIDGE_REGISTER(0x64, process_type),
         BRIDGE_REGISTER(0x68, thread_create),
         BRIDGE_REGISTER(0x69, handle_open_object_by_find_handle),
@@ -6202,6 +6241,24 @@ namespace eka2l1::epoc {
         BRIDGE_REGISTER(0x10D, library_load_prepare)
     };
 
+    // Belle FP2 inserted two slow calls before MutexWait (0x11) and dropped one of ThreadGetHeap/ThreadAsProcess (0xD6/0xD7).
+    static eka2l1::hle::func_map make_belle_fp2_svc_map(const eka2l1::hle::func_map &v10_map) {
+        eka2l1::hle::func_map result;
+        for (const auto &[num, func] : v10_map) {
+            if ((num & 0x800000) || (num < 0x11)) {
+                result.emplace(num, func);
+            } else if (num <= 0xD5) {
+                result.emplace(num + 2, func);
+            } else if (num >= 0xD8) {
+                result.emplace(num + 1, func);
+            }
+        }
+
+        return result;
+    }
+
+    const eka2l1::hle::func_map svc_register_funcs_v10_belle_fp2 = make_belle_fp2_svc_map(svc_register_funcs_v10);
+
     const eka2l1::hle::func_map svc_register_funcs_v94 = {
         /* FAST EXECUTIVE CALL */
         BRIDGE_REGISTER(0x00800000, wait_for_any_request),
@@ -6247,6 +6304,7 @@ namespace eka2l1::epoc {
         BRIDGE_REGISTER(0x1A, process_exit_category),
         BRIDGE_REGISTER(0x1B, process_priority),
         BRIDGE_REGISTER(0x1C, process_set_priority),
+        BRIDGE_REGISTER(0x1D, process_flags),
         BRIDGE_REGISTER(0x1E, process_set_flags),
         BRIDGE_REGISTER(0x1F, semaphore_wait),
         BRIDGE_REGISTER(0x20, semaphore_signal),
@@ -6261,6 +6319,7 @@ namespace eka2l1::epoc {
         BRIDGE_REGISTER(0x29, thread_suspend),
         BRIDGE_REGISTER(0x2A, thread_priority),
         BRIDGE_REGISTER(0x2B, thread_set_priority),
+        BRIDGE_REGISTER(0x2E, thread_flags),
         BRIDGE_REGISTER(0x2F, thread_set_flags),
         BRIDGE_REGISTER(0x30, thread_request_count),
         BRIDGE_REGISTER(0x31, thread_exit_type),
@@ -6292,6 +6351,7 @@ namespace eka2l1::epoc {
         BRIDGE_REGISTER(0x5E, is_exception_handled),
         BRIDGE_REGISTER(0x5F, process_get_memory_info),
         BRIDGE_REGISTER(0x60, library_get_memory_info),
+        BRIDGE_REGISTER(0x63, library_type),
         BRIDGE_REGISTER(0x64, process_type),
         BRIDGE_REGISTER(0x68, thread_create),
         BRIDGE_REGISTER(0x69, handle_open_object_by_find_handle),
@@ -6384,8 +6444,8 @@ namespace eka2l1::epoc {
     const eka2l1::hle::func_map svc_register_funcs_v91_diff = {
         BRIDGE_REGISTER(0x0080000A, locked_inc_32),
         BRIDGE_REGISTER(0x0080000B, locked_dec_32),
-        BRIDGE_REGISTER(0x4D, dll_tls_eka1),
-        BRIDGE_REGISTER(0x75, dll_set_tls_no_uid)
+        BRIDGE_REGISTER(0x4D, dll_tls_v91),
+        BRIDGE_REGISTER(0x75, dll_set_tls_v91)
     };
 
     // Fast executive calls 0x00800017, 0x00800018 and 0x0080001B sit inside the 9.3/9.4
@@ -6438,6 +6498,7 @@ namespace eka2l1::epoc {
         BRIDGE_REGISTER(0x1A, process_exit_category),
         BRIDGE_REGISTER(0x1B, process_priority),
         BRIDGE_REGISTER(0x1C, process_set_priority),
+        BRIDGE_REGISTER(0x1D, process_flags),
         BRIDGE_REGISTER(0x1E, process_set_flags),
         BRIDGE_REGISTER(0x1F, semaphore_wait),
         BRIDGE_REGISTER(0x20, semaphore_signal),
@@ -6452,6 +6513,7 @@ namespace eka2l1::epoc {
         BRIDGE_REGISTER(0x29, thread_suspend),
         BRIDGE_REGISTER(0x2A, thread_priority),
         BRIDGE_REGISTER(0x2B, thread_set_priority),
+        BRIDGE_REGISTER(0x2E, thread_flags),
         BRIDGE_REGISTER(0x2F, thread_set_flags),
         BRIDGE_REGISTER(0x30, thread_request_count),
         BRIDGE_REGISTER(0x31, thread_exit_type),

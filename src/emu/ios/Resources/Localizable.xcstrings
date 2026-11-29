@@ -81,6 +81,22 @@
         }
       }
     },
+    "common.off" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Off"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "关"
+          }
+        }
+      }
+    },
     "common.ok" : {
       "localizations" : {
         "en" : {
@@ -93,6 +109,22 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "好"
+          }
+        }
+      }
+    },
+    "common.on" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "On"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "开"
           }
         }
       }
@@ -2429,6 +2461,22 @@
         }
       }
     },
+    "import.error.firmwareNoVariant" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "No firmware variant in this archive can be installed. It needs a .vpl file next to the FPSX images it lists."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "这个压缩包里没有可安装的固件版本。需要 .vpl 文件和它列出的 FPSX 镜像放在一起。"
+          }
+        }
+      }
+    },
     "import.error.fpsxCorrupt" : {
       "localizations" : {
         "en" : {
@@ -2589,6 +2637,70 @@
         }
       }
     },
+    "import.firmwareFile" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Firmware package"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "固件包"
+          }
+        }
+      }
+    },
+    "import.firmwareHint" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Choose a .zip, .7z, .rar or self-extracting .exe holding Nokia flash files: the .vpl files together with the FPSX images they list (core, rofs2, rofs3, uda). When the package covers several product codes, pick the one to install."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "选择一个包含诺基亚刷机文件的 .zip、.7z、.rar 或自解压 .exe：.vpl 文件以及它列出的 FPSX 镜像（core、rofs2、rofs3、uda）。如果包里有多个产品代码的版本，请选择要安装的那个。"
+          }
+        }
+      }
+    },
+    "import.firmwareReading" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Reading firmware variants…"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "正在读取固件版本…"
+          }
+        }
+      }
+    },
+    "import.firmwareVariant" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Variant"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "版本"
+          }
+        }
+      }
+    },
     "import.installing %lld" : {
       "localizations" : {
         "en" : {
@@ -2745,6 +2857,22 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "7z 压缩包"
+          }
+        }
+      }
+    },
+    "import.source.firmware" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Firmware package"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "固件包"
           }
         }
       }
@@ -2973,6 +3101,22 @@
         }
       }
     },
+    "key.space" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Space"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "空格"
+          }
+        }
+      }
+    },
     "key.up" : {
       "localizations" : {
         "en" : {
@@ -3133,6 +3277,22 @@
         }
       }
     },
+    "keypad.editor.haptics" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Haptic Feedback"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "振动反馈"
+          }
+        }
+      }
+    },
     "keypad.editor.hint" : {
       "localizations" : {
         "en" : {
@@ -3145,6 +3305,22 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "拖动控件以调整布局"
+          }
+        }
+      }
+    },
+    "keypad.editor.letterKeys" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Letter keys"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "字母键"
           }
         }
       }
@@ -3197,130 +3373,162 @@
         }
       }
     },
-    "onboarding.device.body" : {
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Start by importing a ROM dump from a device you own. Some newer S60 devices also need the matching RPKG file."
-          }
-        },
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "先从你拥有的设备导入 ROM 转储开始。部分较新的 S60 设备还需要配套的 RPKG 文件。"
-          }
-        }
-      }
-    },
-    "onboarding.device.title" : {
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Install a Device"
-          }
-        },
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "安装设备"
-          }
-        }
-      }
-    },
     "onboarding.done" : {
       "localizations" : {
         "en" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Get Started"
+            "value" : "Done"
           }
         },
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "开始使用"
+            "value" : "完成"
           }
         }
       }
     },
-    "onboarding.install.body" : {
+    "onboarding.dump.body" : {
       "localizations" : {
         "en" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "After a device is installed, use the + button to add SIS, SISX, or supported N-Gage content to the current device."
+            "value" : "Dump it from a hacked Symbian phone with Dumber, or find one others have dumped on the wiki."
           }
         },
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "安装设备后，用 + 按钮把 SIS、SISX 或受支持的 N-Gage 内容添加到当前设备。"
+            "value" : "用 Dumber 从已破解的 Symbian 手机导出，或去 Wiki 找别人导出好的。"
           }
         }
       }
     },
-    "onboarding.install.title" : {
+    "onboarding.dump.dumber" : {
       "localizations" : {
         "en" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Add Your Apps"
+            "value" : "Dumber"
           }
         },
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "添加你的应用"
+            "value" : "Dumber"
           }
         }
       }
     },
-    "onboarding.legal.body" : {
+    "onboarding.dump.links" : {
       "localizations" : {
         "en" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "EKA2L1 does not include firmware, ROMs, or games. Use only content you own and dumped yourself."
+            "value" : "EKA2L1 Wiki"
           }
         },
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "EKA2L1 不含固件、ROM 或游戏。请只使用你自己拥有并亲自转储的内容。"
+            "value" : "EKA2L1 Wiki"
           }
         }
       }
     },
-    "onboarding.legal.title" : {
+    "onboarding.dump.title" : {
       "localizations" : {
         "en" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Bring Your Own Content"
+            "value" : "Dump a ROM"
           }
         },
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "自备内容"
+            "value" : "导出 ROM"
           }
         }
       }
     },
-    "onboarding.next" : {
+    "onboarding.game.body %@" : {
       "localizations" : {
         "en" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Next"
+            "value" : "Tap %@ on the home screen and choose a .sis or .sisx package."
           }
         },
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "下一步"
+            "value" : "在主页点按 %@，选择 .sis 或 .sisx 安装包。"
+          }
+        }
+      }
+    },
+    "onboarding.game.title" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Install Games"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "安装游戏"
+          }
+        }
+      }
+    },
+    "onboarding.legal" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "EKA2L1 does not include firmware, ROMs or games."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "EKA2L1 不含任何固件、ROM 或游戏。"
+          }
+        }
+      }
+    },
+    "onboarding.rom.body" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Choose the ROM and RPKG files, or a packed .7z."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "选择 ROM 和 RPKG 文件，或打包好的 .7z。"
+          }
+        }
+      }
+    },
+    "onboarding.rom.title" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Install the ROM"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "安装 ROM"
           }
         }
       }
@@ -3369,6 +3577,38 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "打开“控制中心”，选择“屏幕镜像”，然后选择你的电视或 Mac。"
+          }
+        }
+      }
+    },
+    "settings.contactDeveloper" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Contact Developer"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "联系开发者"
+          }
+        }
+      }
+    },
+    "settings.cpuBackend" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "CPU Backend"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "CPU 后端"
           }
         }
       }
@@ -3449,6 +3689,22 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "大规模日志记录"
+          }
+        }
+      }
+    },
+    "settings.feedbackSubject" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "EKA2L1 iOS Feedback and Suggestions"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "EKA2L1 iOS 反馈及建议"
           }
         }
       }
@@ -3677,18 +3933,34 @@
         }
       }
     },
-    "settings.imei.invalidChecksum" : {
+    "settings.imei.hint" : {
       "localizations" : {
         "en" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "The IMEI check digit doesn't match. The value is still saved."
+            "value" : "Enter a 15-digit IMEI with a valid check digit."
           }
         },
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "IMEI 校验位不正确。仍会保存当前值。"
+            "value" : "请输入 15 位数字，最后一位为校验位。"
+          }
+        }
+      }
+    },
+    "settings.imei.invalidChecksum" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "The IMEI check digit doesn't match."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "IMEI 校验位不正确。"
           }
         }
       }
@@ -3698,13 +3970,29 @@
         "en" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "An IMEI has 15 digits. The value is still saved."
+            "value" : "The IMEI length is incorrect."
           }
         },
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "IMEI 应为 15 位数字。仍会保存当前值。"
+            "value" : "IMEI 长度不正确。"
+          }
+        }
+      }
+    },
+    "settings.interpreter.ekalynx" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "ekalynx (experimental)"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "ekalynx（实验性）"
           }
         }
       }
@@ -3789,6 +4077,22 @@
         }
       }
     },
+    "settings.mailUnavailable" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Couldn’t Open Mail"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "无法打开邮件应用"
+          }
+        }
+      }
+    },
     "settings.mmcId.hint" : {
       "localizations" : {
         "en" : {
@@ -3810,13 +4114,13 @@
         "en" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Invalid MMC ID. Enter 32 hexadecimal digits; this value has not been saved."
+            "value" : "Invalid MMC ID."
           }
         },
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "MMC ID 无效。请输入 32 位十六进制值；当前输入尚未保存。"
+            "value" : "MMC ID 无效。"
           }
         }
       }

@@ -408,8 +408,8 @@ namespace eka2l1::desktop {
         if (state.debug_control_port) {
             control::native_frontend frontend;
             frontend.platform = "qt";
-            frontend.documents = std::filesystem::current_path().string();
-            frontend.log = (std::filesystem::current_path() / "EKA2L1.log").string();
+            common::get_current_directory(frontend.documents);
+            frontend.log = frontend.documents / "EKA2L1.log";
             frontend.get_system = [&state] { return state.symsys.get(); };
             frontend.frames = [&state] { return state.debug_frames.load(); };
             frontend.launch = [&state](auto uid) { return state.ui_main->control_launch(uid); };
@@ -417,6 +417,7 @@ namespace eka2l1::desktop {
             frontend.boot = [&state](int index) { return state.ui_main->control_boot(index); };
             frontend.pause = [&state](bool paused) { state.ui_main->control_pause(paused); };
             frontend.changed = [&state](auto change) { state.ui_main->control_changed(change); };
+            frontend.run_blocking = [&state](const std::function<void()> &work) { state.ui_main->control_run_blocking(work); };
             if (state.sensor_driver) {
                 state.sensor_driver->set_acceleration_override(nullptr);
                 frontend.acceleration = [&state](const double *values) { state.sensor_driver->set_acceleration_override(values); };

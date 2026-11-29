@@ -1,6 +1,10 @@
 import SwiftUI
 import UIKit
 
+extension EnvironmentValues {
+    @Entry var keypadHapticsEnabled = true
+}
+
 // Shared building blocks for the on-screen keypad layouts in VirtualKeypad.swift:
 // scan codes, the press/release key primitive, key-cap styling, the d-pad and
 // the numeric pads.
@@ -20,6 +24,7 @@ enum Scan {
     static let call: UInt32 = 0xB4       // std_key_application_0 (green call)
     static let end: UInt32 = 0xB5        // std_key_application_1 (red end)
     static let edit: UInt32 = 0x12     // std_key_left_shift
+    static let space: UInt32 = 0x05    // std_key_space
 }
 
 // Digit, the phone-style letters under it, and the raw scan code. Shared by
@@ -40,6 +45,7 @@ struct HoldableRawKey<Label: View>: View {
     var hitShape: AnyShape = AnyShape(Rectangle())
     @ViewBuilder let label: (Bool) -> Label
 
+    @Environment(\.keypadHapticsEnabled) private var hapticsEnabled
     @State private var pressed = false
     @State private var sentDown = false
     @State private var impacts = 0
@@ -66,7 +72,9 @@ struct HoldableRawKey<Label: View>: View {
         guard !sentDown else { return }
         sentDown = true
         pressed = true
-        impacts += 1
+        if hapticsEnabled {
+            impacts += 1
+        }
         EKA2L1Bridge.shared.submitRawKey(scan, pressed: true)
     }
 
@@ -289,6 +297,19 @@ struct EditKey: View {
     }
 }
 
+struct QwertyKeyCap: View {
+    let key: QwertyKey
+    var size: CGSize = CGSize(width: 34, height: 38)
+
+    var body: some View {
+        CapKey(scan: key.scan,
+               title: key == .space ? nil : key.title,
+               symbol: key == .space ? "space" : nil,
+               size: size)
+            .accessibilityLabel(Text(verbatim: key.title))
+    }
+}
+
 // The clear ("C") key — same guest key as hardware backspace.
 struct ClearKey: View {
     var size: CGSize = CGSize(width: 58, height: 38)
@@ -317,6 +338,7 @@ struct DirectionPad: View {
     let diameter: CGFloat
     var isInteractive = true
 
+    @Environment(\.keypadHapticsEnabled) private var hapticsEnabled
     @State private var state = DPadState()
     @State private var activeScans: Set<UInt32> = []
     @State private var impacts = 0
@@ -371,7 +393,7 @@ struct DirectionPad: View {
         for scan in pressedScans.sorted() {
             EKA2L1Bridge.shared.submitRawKey(scan, pressed: true)
         }
-        if !pressedScans.isEmpty || enteredSector {
+        if hapticsEnabled && (!pressedScans.isEmpty || enteredSector) {
             impacts += 1
         }
         activeScans = scans
@@ -379,7 +401,9 @@ struct DirectionPad: View {
 
     private func tapOK() {
         EKA2L1Bridge.shared.tapRawKey(Scan.select)
-        impacts += 1
+        if hapticsEnabled {
+            impacts += 1
+        }
     }
 }
 
@@ -396,6 +420,10 @@ private enum DPadLayout {
     static let crossDeadZoneRelease: CGFloat = 0.13
     // Extra degrees a finger must pass an arm boundary before switching.
     static let crossSectorHysteresis: Double = 8
+    // How far past an arm's edge a moving finger must reach into the gap
+    // between two arms before it presses both, and how far back to let go.
+    static let crossDiagonalEngage: CGFloat = 0.03
+    static let crossDiagonalRelease: CGFloat = 0.03
 
     // Stick
     static let stickRingWidth: CGFloat = 1.5  // points
@@ -492,9 +520,17 @@ private enum CrossKey: Hashable {
     case ok
 }
 
+// A finger between two arms lights both, one platter per arm.
 private struct CrossFinger: Equatable {
-    let id: Int
+    struct ID: Hashable {
+        let serial: Int
+        let key: CrossKey
+    }
+
+    let serial: Int
     let key: CrossKey
+
+    var id: ID { ID(serial: serial, key: key) }
 }
 
 private struct CrossPadFace: View {
@@ -848,11 +884,29 @@ private final class CrossTouchView: DPadTouchView {
         }
     }
 
-    // Four-way: always a cardinal sector (0, 2, 4, 6), never a diagonal.
+    // A cardinal sector (0, 2, 4, 6) on an arm, or a diagonal one in the gap
+    // between two arms. Fingers off the pad are judged at its rim.
     private func sector(at point: CGPoint, current: Int?) -> Int {
+        var v = vector(point)
+        let d = hypot(v.dx, v.dy)
+        if d > radius {
+            v = CGVector(dx: v.dx * radius / d, dy: v.dy * radius / d)
+        }
+        let gap = min(abs(v.dx), abs(v.dy)) / radius - DPadLayout.crossArmHalfWidth
+        let wasDiagonal = current.map { $0 % 2 == 1 } ?? false
+        if wasDiagonal ? gap > -DPadLayout.crossDiagonalRelease
+                       : gap > (current == nil ? 0 : DPadLayout.crossDiagonalEngage) {
+            switch (v.dx > 0, v.dy > 0) {
+            case (true, true): return 1
+            case (false, true): return 3
+            case (false, false): return 5
+            case (true, false): return 7
+            }
+        }
+
         let angle = degrees(point)
         let nearest = (Int((angle / 90).rounded()) % 4 + 4) % 4 * 2
-        guard let current else { return nearest }
+        guard let current, !wasDiagonal else { return nearest }
         var delta = abs(angle - Double(current) * 45).truncatingRemainder(dividingBy: 360)
         delta = min(delta, 360 - delta)
         return delta > 45 + DPadLayout.crossSectorHysteresis ? nearest : current
@@ -865,15 +919,14 @@ private final class CrossTouchView: DPadTouchView {
             switch zone {
             case .ok:
                 state.okPressed = true
-                state.fingers.append(CrossFinger(id: serial, key: .ok))
+                state.fingers.append(CrossFinger(serial: serial, key: .ok))
             case .dead:
                 break
             case .sector(let sector):
                 let directions = PadDirection.directions(for: sector)
                 state.directions.formUnion(directions)
-                // Four-way, so a sector is always exactly one arm.
-                if let direction = directions.first {
-                    state.fingers.append(CrossFinger(id: serial, key: .arm(direction)))
+                for direction in PadDirection.allCases where directions.contains(direction) {
+                    state.fingers.append(CrossFinger(serial: serial, key: .arm(direction)))
                 }
             }
         }
@@ -915,15 +968,19 @@ private final class StickTouchView: DPadTouchView {
         radius * DPadLayout.stickTravel
     }
 
-    // Only the knob takes new touches; the ring is just a guide.
-    override func point(inside point: CGPoint, with event: UIEvent?) -> Bool {
-        distance(point) <= radius * DPadLayout.stickKnobRadius
-    }
-
     override func touchesBegan(_ touches: Set<UITouch>, with event: UIEvent?) {
         guard touch == nil, let first = touches.first else { return }
         touch = ObjectIdentifier(first)
-        phase = .pending(start: first.location(in: self))
+        let point = first.location(in: self)
+        if distance(point) > radius * DPadLayout.stickKnobRadius {
+            let centre = CGPoint(x: bounds.midX, y: bounds.midY)
+            phase = .steering(anchor: centre)
+            steer(point, from: centre)
+            publishPhase()
+            return
+        }
+
+        phase = .pending(start: point)
         holdTask = Task { [weak self] in
             try? await Task.sleep(nanoseconds: DPadLayout.stickHoldDelay)
             guard !Task.isCancelled else { return }

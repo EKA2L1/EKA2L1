@@ -46,7 +46,6 @@ namespace eka2l1 {
 
     class kernel_system;
     class window_server;
-    class ntimer;
 }
 
 namespace eka2l1::drivers {
@@ -100,7 +99,7 @@ namespace eka2l1::epoc {
         epoc::display_mode dsa_texture_mode = display_mode::color_last;
         framebuffer_depth_tracker framebuffer_depth;
 
-        std::uint64_t last_vsync;
+        screen_vsync_clock vsync_clock;
         std::uint64_t last_fps_check;
         std::uint64_t last_fps;
         std::uint64_t frame_passed_per_sec;
@@ -131,6 +130,7 @@ namespace eka2l1::epoc {
         eka2l1::vec2 pointer_cursor_pos_;
 
         std::uint32_t flags_ = 0;
+        std::uint32_t min_row_pixels_ = 0;
         std::int32_t active_dsa_count_ = 0;
 
         bool sync_screen_buffer = false;
@@ -173,7 +173,7 @@ namespace eka2l1::epoc {
         std::size_t add_screen_mode_change_callback(void *userdata, screen_mode_change_callback_handler handler);
         bool remove_screen_mode_change_callback(const std::size_t cb);
 
-        void vsync(ntimer *timing, std::uint64_t &next_vsync_us);
+        std::uint64_t vsync_delay_us();
 
         explicit screen(const int number, epoc::config::screen &scr_conf, bool reserve_host_focus = false);
 
@@ -348,6 +348,11 @@ namespace eka2l1::epoc {
 
         bool is_screenplay_architecture() const {
             return flags_ & FLAG_IS_SCREENPLAY;
+        }
+
+        // Rows the panel controller scans out, which can be wider than the visible mode.
+        void set_min_row_pixels(const std::uint32_t pixels) {
+            min_row_pixels_ = pixels;
         }
 
         void need_update_visible_regions(const bool value);

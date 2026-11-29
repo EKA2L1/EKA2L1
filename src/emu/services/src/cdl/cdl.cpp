@@ -174,12 +174,12 @@ namespace eka2l1 {
     void cdl_server::load_refs() {
         io_system *io = sys->get_io_system();
         if (!io) return;
-        auto dir = io->open_dir(u"z:\\resource\\cdl\\*", {}, io_attrib_include_file);
+        auto dir = io->open_dir(eka2l1::guest_path{u"z:\\resource\\cdl\\*"}, {}, io_attrib_include_file);
         if (!dir) return;
         while (auto entry = dir->get_next_entry()) {
             const std::u16string name = common::utf8_to_ucs2(entry->name);
             if (name.size() < 17 || common::lowercase_ucs2_string(name).find(u"_cdl_detail.rsc") == std::u16string::npos) continue;
-            auto file = io->open_file(u"z:\\resource\\cdl\\" + name, READ_MODE | BIN_MODE);
+            auto file = io->open_file(eka2l1::guest_path{u"z:\\resource\\cdl\\" + name}, READ_MODE | BIN_MODE);
             if (!file) continue;
             eka2l1::ro_file_stream file_stream(file.get());
             loader::rsc_file rsc(&file_stream);

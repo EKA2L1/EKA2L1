@@ -9,7 +9,9 @@
  */
 
 #include <catch2/catch.hpp>
+#include <dispatch/dispatcher.h>
 #include <drivers/graphics/graphics.h>
+#include <kernel/timing.h>
 #include <services/window/surface.h>
 #include <services/window/bitmap_cache.h>
 #include <services/window/classes/gstore.h>
@@ -160,6 +162,65 @@ namespace {
         auto commands = builder.retrieve_command_list();
         driver.submit_command_list(commands);
     }
+}
+
+TEST_CASE("Screen VSync waits share early edges and skip elapsed periods", "[window_surface][vsync]") {
+    epoc::screen_vsync_clock clock;
+    CHECK(clock.wait_us(1000, 50) == 0);
+    CHECK(clock.wait_us(1100, 50) == 19900);
+    CHECK(clock.wait_us(20999, 50) == 1);
+    CHECK(clock.wait_us(21000, 50) == 20000);
+    CHECK(clock.wait_us(101500, 50) == 0);
+    CHECK(clock.wait_us(102000, 50) == 19000);
+    CHECK(clock.wait_us(103000, 100) == 0);
+    CHECK(clock.wait_us(104000, 100) == 9000);
+    CHECK(clock.wait_us(105000, 0) == 0);
+    CHECK(clock.wait_us(106000, 0) == 0);
+    CHECK(clock.wait_us(107000, 50) == 0);
+}
+
+TEST_CASE("Cancelling a queued VSync releases the posting request", "[window_surface][vsync_cancel]") {
+    ntimer timing(1000000);
+    timing.reset();
+    timing.stop();
+    dispatch::screen_post_transferer transfer;
+    transfer.construct(&timing);
+    epoc::notify_info request{};
+    transfer.wait_vsync(1000000, request);
+    REQUIRE(timing.advance().has_value());
+    transfer.cancel_wait_vsync(request);
+    CHECK_FALSE(timing.advance().has_value());
+    transfer.cancel_wait_vsync(request);
+    transfer.destroy(nullptr);
+}
+
+TEST_CASE("Screen modes change before graphics is available", "[screen_mode]") {
+    epoc::config::screen config{};
+    config.modes = {
+        { 0, 1, { 176, 208 }, 0, "", epoc::display_mode::color16mu, epoc::display_mode::color64k },
+        { 90, 2, { 208, 176 }, 0, "", epoc::display_mode::color64k, epoc::display_mode::color64k }
+    };
+    epoc::screen screen(0, config);
+    int notified_old_mode = -1;
+    screen.add_screen_mode_change_callback(&notified_old_mode, [](void *data, epoc::screen *, int old_mode) {
+        *static_cast<int *>(data) = old_mode;
+    });
+
+    screen.set_screen_mode(nullptr, nullptr, 1);
+    screen.redraw(nullptr);
+    screen.present_framebuffer(nullptr, nullptr);
+    CHECK(screen.crr_mode == 1);
+    CHECK(screen.current_mode().size == vec2(208, 176));
+    CHECK(screen.disp_mode == epoc::display_mode::color64k);
+    CHECK(notified_old_mode == 0);
+    CHECK(screen.screen_texture == 0);
+
+    surface_driver driver;
+    screen.redraw(&driver);
+    CHECK(driver.images.count(screen.screen_texture) == 1);
+    CHECK(screen.crr_mode == 1);
+    screen.deinit(&driver);
+    CHECK_FALSE(driver.invalid_use);
 }
 
 TEST_CASE("Same-size screen modes switch color depth and discard the old DSA texture", "[screen_mode]") {
