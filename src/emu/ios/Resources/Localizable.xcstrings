@@ -3410,45 +3410,13 @@
         "en" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Dump it from a hacked Symbian phone with Dumber, or find one others have dumped on the wiki."
+            "value" : "Dump it from your own Symbian phone with [Dumber](https://github.com/EKA2L1/Dumber)."
           }
         },
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "用 Dumber 从已破解的 Symbian 手机导出，或去 Wiki 找别人导出好的。"
-          }
-        }
-      }
-    },
-    "onboarding.dump.dumber" : {
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Dumber"
-          }
-        },
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Dumber"
-          }
-        }
-      }
-    },
-    "onboarding.dump.links" : {
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "EKA2L1 Wiki"
-          }
-        },
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "EKA2L1 Wiki"
+            "value" : "用 [Dumber](https://github.com/EKA2L1/Dumber) 从你自己的 Symbian 手机导出。"
           }
         }
       }
