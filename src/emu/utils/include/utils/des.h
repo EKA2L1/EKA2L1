@@ -57,6 +57,7 @@ namespace eka2l1::epoc {
     };
 
     constexpr int des_err_not_large_enough_to_hold = -1;
+    constexpr int des_err_bad_pointer = -2;
 
     // These are things that we can't do within header
     struct desc_base {
@@ -127,16 +128,28 @@ namespace eka2l1::epoc {
          */
         int assign(eka2l1::kernel::process *pr, const std::uint8_t *data,
             const std::uint32_t size) {
+            // A guest pointer that does not point at a descriptor must be left untouched, even for an
+            // empty write: setting the length would rewrite the first word of whatever object it is.
+            if (!is_valid_descriptor()) {
+                return des_err_bad_pointer;
+            }
+
             std::uint8_t *des_buf = reinterpret_cast<std::uint8_t *>(get_pointer_raw(pr));
             des_type dtype = get_descriptor_type();
 
             std::uint32_t real_len = size / sizeof(T);
 
             if (size > 0) {
-                if ((dtype == buf) || (dtype == ptr) || (dtype == ptr_to_buf)) {
-                    if (real_len > get_max_length(pr)) {
-                        return des_err_not_large_enough_to_hold;
-                    }
+                // The capacity check covers every descriptor type: a constant descriptor reports its
+                // current length as its maximum, and the host must not write past either. An invalid
+                // descriptor type reports a maximum of zero and is refused here too.
+                if (real_len > get_max_length(pr)) {
+                    return des_err_not_large_enough_to_hold;
+                }
+
+                // The descriptor's data address may not be mapped in the guest process.
+                if (!des_buf) {
+                    return des_err_bad_pointer;
                 }
 
                 std::memcpy(des_buf, data, size);
