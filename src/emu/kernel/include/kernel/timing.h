@@ -23,6 +23,8 @@
 #include <common/sync.h>
 #include <common/time.h>
 
+#include <atomic>
+#include <condition_variable>
 #include <cstdint>
 #include <functional>
 #include <mutex>
@@ -80,6 +82,9 @@ namespace eka2l1 {
 
         std::atomic<bool> should_stop_;
         std::atomic<bool> should_paused_;
+
+        bool callback_running_;
+        std::condition_variable callback_done_;
 
         common::high_resolution_timer_period_guard res_guard_;
         realtime_level acc_level_;
@@ -147,7 +152,16 @@ namespace eka2l1 {
         const std::uint64_t microseconds();
 
         bool is_paused() const;
-        void set_paused(const bool should_pause);
+
+        /**
+         * @brief Freeze or continue the timer.
+         *
+         * Pausing returns once no event callback is running, so the caller must not hold a lock
+         * that a callback may need (notably the kernel lock).
+         *
+         * @returns Microseconds the timer was frozen for when resuming, 0 otherwise.
+         */
+        std::uint64_t set_paused(const bool should_pause);
 
         /**
          * @brief       Advance the timer.

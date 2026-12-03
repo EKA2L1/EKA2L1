@@ -105,6 +105,7 @@ namespace eka2l1::epoc {
         std::uint64_t fps_count_;
 
         bool in_visibility_delay_report_;
+        std::uint64_t visibility_report_id_ = 0;
 
         // NOTE: If you ever want to access this and call a function that can directly affect this list elements, copy it first
         std::vector<dsa*> directs_;

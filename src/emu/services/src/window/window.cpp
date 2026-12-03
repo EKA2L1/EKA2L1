@@ -2572,10 +2572,14 @@ namespace eka2l1 {
 
         deliver_report_visibility_evt_ = kern->get_ntimer()->register_event("WsDeliverReportVisiblityEvent",
             [this](std::uint64_t userdata, std::uint64_t microsecs_late) {
-                epoc::canvas_base *cv = reinterpret_cast<epoc::canvas_base *>(userdata);
-                if (cv) {
-                    // Kernel lock first: SVC handlers already hold it when they take screen_mutex.
-                    const std::lock_guard<kernel_system> kern_guard(*kern);
+                // Kernel lock first: SVC handlers already hold it when they take screen_mutex.
+                const std::lock_guard<kernel_system> kern_guard(*kern);
+
+                auto pending = pending_visibility_reports_.find(userdata);
+                if (pending != pending_visibility_reports_.end()) {
+                    epoc::canvas_base *cv = pending->second;
+                    pending_visibility_reports_.erase(pending);
+
                     const std::lock_guard<std::mutex> guard(cv->scr->screen_mutex);
 
                     if (cv->scr->need_update_visible_regions()) {
@@ -2585,6 +2589,21 @@ namespace eka2l1 {
                     cv->report_visiblity_change(true);
                 }
             });
+    }
+
+    std::uint64_t window_server::schedule_visibility_report(epoc::canvas_base *canvas) {
+        const std::uint64_t id = next_visibility_report_id_++;
+
+        pending_visibility_reports_.emplace(id, canvas);
+        get_ntimer()->schedule_event(epoc::WS_DELIVER_REPORT_VISIBILITY_INIT_DELAY, deliver_report_visibility_evt_, id);
+
+        return id;
+    }
+
+    void window_server::cancel_visibility_report(const std::uint64_t id) {
+        if (pending_visibility_reports_.erase(id) != 0) {
+            get_ntimer()->unschedule_event(deliver_report_visibility_evt_, id);
+        }
     }
 
     void window_server::connect(service::ipc_context &ctx) {

@@ -731,6 +731,12 @@ void main_window::on_restart_requested() {
 void main_window::on_pause_toggled(bool checked) {
     if (checked) {
         emulator_state_.should_emu_pause = true;
+
+        // An idle guest would otherwise keep the OS thread parked until its next timer
+        eka2l1::kernel_system *kern = emulator_state_.symsys ? emulator_state_.symsys->get_kernel_system() : nullptr;
+        if (kern) {
+            kern->stop_cores_idling();
+        }
     } else {
         emulator_state_.should_emu_pause = false;
         emulator_state_.pause_event.set();

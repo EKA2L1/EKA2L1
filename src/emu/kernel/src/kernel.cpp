@@ -1668,6 +1668,10 @@ namespace eka2l1 {
         base_time_ = time;
     }
 
+    void kernel_system::advance_base_time(const std::uint64_t delta_us) {
+        base_time_ += delta_us;
+    }
+
     std::uint32_t kernel_system::inactivity_time() {
         if (!inactivity_starts_) {
             inactivity_starts_ = timing_->microseconds();

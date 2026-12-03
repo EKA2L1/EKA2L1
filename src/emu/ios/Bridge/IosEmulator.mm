@@ -1249,9 +1249,17 @@ namespace eka2l1::ios {
     _state->os_thread = std::make_unique<std::thread>([state]() {
         eka2l1::common::set_thread_name("Symbian OS thread");
         int qos_applied = -1;
+        bool system_paused = false;
 
         while (state->running) {
             eka2l1::ios::sync_thread_qos(state, qos_applied);
+            if (state->mounted && (state->paused != system_paused)) {
+                std::lock_guard<std::mutex> loop_lock(state->loop_mutex);
+                if (state->mounted) {
+                    system_paused = state->paused;
+                    system_paused ? state->symsys->pause() : state->symsys->unpause();
+                }
+            }
             if (state->paused || !state->mounted.load()) {
                 std::this_thread::sleep_for(std::chrono::milliseconds(16));
                 continue;

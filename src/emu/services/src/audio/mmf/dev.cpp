@@ -192,7 +192,7 @@ namespace eka2l1 {
         , volume_(5)
         , left_balance_(50)
         , right_balance_(50)
-        , underflow_event_(0)
+        , underflow_event_(-1)
         , volume_ramp_us_(0)
         , buffer_buf_(nullptr)
         , evt_msg_queue_(nullptr) {
@@ -211,7 +211,7 @@ namespace eka2l1 {
             stream_->stop();
 
         if (serv->report_inactive_underflow()) {
-            timing->unschedule_event(underflow_event_, reinterpret_cast<std::uint64_t>(this));
+            timing->unschedule_event(underflow_event_, static_cast<std::uint64_t>(client_ss_uid_));
         }
 
         set_event_msg_queue(nullptr);
@@ -726,7 +726,7 @@ namespace eka2l1 {
             kernel_system *kern = serv->get_kernel_object_owner();
             ntimer *timing = kern->get_ntimer();
             
-            timing->unschedule_event(underflow_event_, reinterpret_cast<std::uint64_t>(this));
+            timing->unschedule_event(underflow_event_, static_cast<std::uint64_t>(client_ss_uid_));
         }
 
         // Done waiting for all notifications to be completed/ignored, it's time to do deref buffer chunk
@@ -872,14 +872,24 @@ namespace eka2l1 {
 
         if (!first_time && serv->report_inactive_underflow()) {
             ntimer *timing = kern->get_ntimer();
-            if (!underflow_event_) {
-                underflow_event_ = timing->register_event("MMFUnderflowEvent", [](std::uint64_t userdata, const int late) {
-                    mmf_dev_server_session *session = reinterpret_cast<mmf_dev_server_session*>(userdata);
-                    session->complete_play(epoc::error_underflow);
+            if (underflow_event_ < 0) {
+                underflow_event_ = timing->get_register_event("MMFUnderflowEvent");
+            }
+
+            if (underflow_event_ < 0) {
+                underflow_event_ = timing->register_event("MMFUnderflowEvent", [kern](std::uint64_t userdata, const int late) {
+                    const std::lock_guard<kernel_system> guard(*kern);
+
+                    auto *dev_server = reinterpret_cast<mmf_dev_server *>(kern->get_by_name<service::server>(MMF_DEV_SERVER_NAME));
+                    auto *session = dev_server ? dev_server->session<mmf_dev_server_session>(static_cast<kernel::uid>(userdata)) : nullptr;
+
+                    if (session) {
+                        session->complete_play(epoc::error_underflow);
+                    }
                 });
             }
 
-            timing->schedule_event(100000, underflow_event_, reinterpret_cast<std::uint64_t>(this));
+            timing->schedule_event(100000, underflow_event_, static_cast<std::uint64_t>(client_ss_uid_));
         }
     }
 
@@ -1091,7 +1101,7 @@ namespace eka2l1 {
 
         if (serv->report_inactive_underflow()) {
             ntimer *timing = kern->get_ntimer();
-            timing->unschedule_event(underflow_event_, reinterpret_cast<std::uint64_t>(this));
+            timing->unschedule_event(underflow_event_, static_cast<std::uint64_t>(client_ss_uid_));
         }
 
         epocver ver_use = kern->get_epoc_version();

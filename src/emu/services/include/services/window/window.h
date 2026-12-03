@@ -374,6 +374,10 @@ namespace eka2l1 {
         friend class epoc::window_server_client;
         friend struct epoc::window_key_shipper;
 
+        // Canvases remove themselves on destruction, so this must outlive clients
+        std::unordered_map<std::uint64_t, epoc::canvas_base *> pending_visibility_reports_;
+        std::uint64_t next_visibility_report_id_ = 0;
+
         std::unordered_map<std::uint64_t, std::unique_ptr<epoc::window_server_client>>
             clients;
 
@@ -570,9 +574,8 @@ namespace eka2l1 {
             return config_flags & CONFIG_FLAG_NO_REDRAW_STORING;
         }
 
-        int get_deliver_delay_report_visiblity_event() const {
-            return deliver_report_visibility_evt_;
-        }
+        std::uint64_t schedule_visibility_report(epoc::canvas_base *canvas);
+        void cancel_visibility_report(const std::uint64_t id);
 
         void release_pointer_grab(epoc::window *win) {
             touch_shipper.release_grab(win);

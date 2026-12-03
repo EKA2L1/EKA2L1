@@ -459,6 +459,7 @@ namespace eka2l1 {
         std::uint64_t home_time();
         std::int32_t utc_offset();
         void set_base_time(std::uint64_t time);
+        void advance_base_time(const std::uint64_t delta_us);
 
         void reschedule();
         void unschedule_wakeup();
