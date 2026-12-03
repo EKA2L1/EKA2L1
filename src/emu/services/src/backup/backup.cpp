@@ -45,6 +45,14 @@ namespace eka2l1 {
 
         default:
             LOG_ERROR(SERVICE_BACKUP, "Unimplemented opcode for Old Backup server 0x{:X}", ctx->msg->function);
+
+            // A synchronous sender is blocked until the server completes the message, so an opcode nobody
+            // implemented must not leave it waiting forever. An unanswered asynchronous request is how a
+            // server reports that nothing has happened yet, so those stay pending.
+            if (ctx->msg->type == ipc_message_type_sync) {
+                ctx->complete(epoc::error_none);
+            }
+
             break;
         }
     }
