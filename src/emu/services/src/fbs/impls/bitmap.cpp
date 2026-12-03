@@ -1150,7 +1150,9 @@ namespace eka2l1 {
             return size_aligned >= RANGE_START_LARGE;
 
         case FBS_LEGACY_LEVEL_KERNEL_TRANSITION:
-            return size_aligned >= RANGE_START_LARGE_TRANS;
+            // The OS 8.0 (S60v2) ROM's FBS client still switches to the large chunk at 4 KB: for a 4096 byte
+            // bitmap it computes the pixel address from the large chunk base, so the pixels must live there.
+            return size_aligned >= ((kern->get_epoc_version() == epocver::epoc80) ? RANGE_START_LARGE : RANGE_START_LARGE_TRANS);
 
         default:
             break;
