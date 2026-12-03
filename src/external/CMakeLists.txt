@@ -269,6 +269,11 @@ target_compile_definitions(microprofile PUBLIC MICROPROFILE_ENABLED=0 MICROPROFI
 add_library(xxHash STATIC xxHash/xxhash.c)
 target_include_directories(xxHash PUBLIC xxHash)
 
+# Distributions that ship FFmpeg can link it instead of building the bundled one. Their FFmpeg lacks the EPOC Record
+# demuxer of the bundled fork, and the AMR-NB encoder unless it was built with libopencore-amrnb.
+option(EKA2L1_USE_SYSTEM_FFMPEG "Link the FFmpeg libraries of the system instead of building the bundled FFmpeg" OFF)
+
+if (NOT EKA2L1_USE_SYSTEM_FFMPEG)
 ## opencore-amr: backs FFmpeg's libopencore_amrnb encoder.
 set(OPENCORE_AMRNB_DIR "${CMAKE_CURRENT_SOURCE_DIR}/opencore-amr/opencore/codecs_v2/audio/gsm_amr/amr_nb")
 file(GLOB OPENCORE_AMRNB_SOURCES
@@ -304,6 +309,7 @@ if (MSVC)
 else()
     # The fixed-point codec shifts negative values by design; keep UBSan reports to code we maintain.
     target_compile_options(opencore-amrnb PRIVATE -x c -w -fno-sanitize=undefined)
+endif()
 endif()
 
 if (BUILD_TOOLS)
@@ -348,7 +354,13 @@ endif()
 
 # FFMPEG
 option(EKA2L1_IOS_ENABLE_FFMPEG "Build FFmpeg audio/video support on iOS" ON)
-if(NOT EKA2L1_IOS OR EKA2L1_IOS_ENABLE_FFMPEG)
+if(EKA2L1_USE_SYSTEM_FFMPEG)
+    find_package(PkgConfig REQUIRED)
+    pkg_check_modules(SYSTEM_FFMPEG REQUIRED IMPORTED_TARGET libavcodec libavformat libavutil libswresample libswscale)
+    add_library(ffmpeg INTERFACE)
+    target_link_libraries(ffmpeg INTERFACE PkgConfig::SYSTEM_FFMPEG)
+    set(EKA2L1_HAVE_FFMPEG ON CACHE INTERNAL "FFmpeg is available for this build" FORCE)
+elseif(NOT EKA2L1_IOS OR EKA2L1_IOS_ENABLE_FFMPEG)
     add_subdirectory(ffmpeg)
     set(EKA2L1_HAVE_FFMPEG ON CACHE INTERNAL "FFmpeg is available for this build" FORCE)
 else()
