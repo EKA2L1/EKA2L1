@@ -1274,6 +1274,15 @@ namespace eka2l1::hle {
     codeseg_ptr lib_manager::load(const guest_path &name) {
         bool is_driver_lib = false;
 
+        // An import names only the DLL file. Reuse a library of that name that is already loaded, wherever it
+        // came from: a game keeps its DLLs in its own folders, and a DLL in a sub folder that imports a library
+        // from the application folder must not depend on the standard search paths.
+        if (kern_->is_eka1() && !eka2l1::has_root_dir(name) && eka2l1::root_name(name, true).empty()) {
+            if (auto loaded = kern_->get_by_name<kernel::codeseg>(get_e32_codeseg_name_from_path(name))) {
+                return loaded;
+            }
+        }
+
         if (kern_->is_eka1()) {
             const guest_path filename(eka2l1::filename(name));
             for (std::size_t i = 0; i < LDD_SKIP_LOAD_LIST.size(); i++) {
