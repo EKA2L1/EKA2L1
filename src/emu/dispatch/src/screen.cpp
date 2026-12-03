@@ -35,40 +35,39 @@
 namespace eka2l1::dispatch {    
     void screen_post_transferer::construct(ntimer *timing) {
         vsync_notify_event_ = timing->register_event("VSyncNotifyEvent", [this](const std::uint64_t data, const int cycles_late) {
-            epoc::notify_info *info = reinterpret_cast<epoc::notify_info*>(data);
-            this->complete_notify(info);
+            this->complete_notify(data);
         });
 
         timing_ = timing;
     }
 
-    void screen_post_transferer::complete_notify(epoc::notify_info *info) {
+    void screen_post_transferer::complete_notify(const std::uint64_t id) {
+        epoc::notify_info info;
+
         {
             const std::lock_guard<std::mutex> guard(lock_);
 
-            auto ite = std::find(vsync_notifies_.begin(), vsync_notifies_.end(), info);
+            auto ite = vsync_notifies_.find(id);
             if (ite == vsync_notifies_.end()) {
-                delete info;
                 return;
             }
 
+            info = ite->second;
             vsync_notifies_.erase(ite);
         }
 
         // Completing a guest request needs the kernel lock; this runs on the posting
         // thread, so take it here rather than signalling the guest unlocked.
-        kernel_system *kern = info->requester ? info->requester->get_kernel_object_owner() : nullptr;
+        kernel_system *kern = info.requester ? info.requester->get_kernel_object_owner() : nullptr;
         if (kern) {
             kern->lock();
         }
 
-        info->complete(epoc::error_none);
+        info.complete(epoc::error_none);
 
         if (kern) {
             kern->unlock();
         }
-
-        delete info;
     }
 
     void screen_post_transferer::wait_vsync(std::uint64_t delay_us, epoc::notify_info &info) {
@@ -79,36 +78,27 @@ namespace eka2l1::dispatch {
 
         const std::lock_guard<std::mutex> guard(lock_);
 
-        epoc::notify_info *info_copy = new epoc::notify_info;
-        *info_copy = info;
-
-        vsync_notifies_.push_back(info_copy);
-        timing_->schedule_event(static_cast<std::int64_t>(delay_us), vsync_notify_event_,
-            reinterpret_cast<std::uint64_t>(info_copy));
+        const std::uint64_t id = next_vsync_notify_id_++;
+        vsync_notifies_.emplace(id, info);
+        timing_->schedule_event(static_cast<std::int64_t>(delay_us), vsync_notify_event_, id);
     }
 
     void screen_post_transferer::cancel_wait_vsync(const epoc::notify_info &info) {
         const std::lock_guard<std::mutex> guard(lock_);
-        auto ite = std::find_if(vsync_notifies_.begin(), vsync_notifies_.end(), [=](epoc::notify_info *info_stored) {
-            return (info_stored->requester == info.requester) && (info_stored->sts == info.sts);
+        auto ite = std::find_if(vsync_notifies_.begin(), vsync_notifies_.end(), [&](const auto &pending) {
+            return (pending.second.requester == info.requester) && (pending.second.sts == info.sts);
         });
 
         if (ite != vsync_notifies_.end()) {
-            auto *pending = *ite;
-            const bool removed = timing_->unschedule_event(vsync_notify_event_, reinterpret_cast<std::uint64_t>(pending));
-            pending->complete(epoc::error_cancel);
-            // A dispatched callback owns the allocation once its timer has left the queue.
-            if (removed) {
-                delete pending;
-            }
+            timing_->unschedule_event(vsync_notify_event_, ite->first);
+            ite->second.complete(epoc::error_cancel);
             vsync_notifies_.erase(ite);
         }
     }
 
     void screen_post_transferer::destroy(drivers::graphics_driver *drv) {
-        for (std::size_t i = 0; i < vsync_notifies_.size(); i++) {
-            timing_->unschedule_event(vsync_notify_event_, reinterpret_cast<std::uint64_t>(vsync_notifies_[i]));
-            delete vsync_notifies_[i];
+        for (const auto &[id, info] : vsync_notifies_) {
+            timing_->unschedule_event(vsync_notify_event_, id);
         }
 
         vsync_notifies_.clear();

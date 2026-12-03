@@ -436,6 +436,12 @@ namespace eka2l1::drivers {
         bool read_failed = false;
 
         while (!should_stop_) {
+            // Frames and completion must not outrun the audio track
+            if (aud_driver_ && aud_driver_->suspending()) {
+                std::this_thread::sleep_for(std::chrono::milliseconds(5));
+                continue;
+            }
+
             // Read ahead until a video frame is in hand and the audio backlog is
             // comfortable (or the safety caps are hit).
             while (!eof_reached && !should_stop_ && (pending_image_packets.size() < MAX_PENDING_IMAGE_PACKETS)) {

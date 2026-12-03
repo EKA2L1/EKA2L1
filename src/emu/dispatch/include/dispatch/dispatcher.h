@@ -310,14 +310,15 @@ namespace eka2l1::dispatch {
         };
 
         std::vector<screen_post_source_info> infos_;
-        std::vector<epoc::notify_info*> vsync_notifies_;
+        std::map<std::uint64_t, epoc::notify_info> vsync_notifies_;
+        std::uint64_t next_vsync_notify_id_ = 0;
         int vsync_notify_event_;
         
         std::mutex lock_;
         ntimer *timing_;
 
     public:
-        void complete_notify(epoc::notify_info *info);
+        void complete_notify(const std::uint64_t id);
 
         void construct(ntimer *timing);
         void destroy(drivers::graphics_driver *drv);

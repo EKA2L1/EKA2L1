@@ -331,7 +331,14 @@ namespace eka2l1::desktop {
 #endif
 
             if (state.should_emu_pause && !state.should_emu_quit) {
-                state.pause_event.wait();
+                state.symsys->pause();
+
+                // The event may hold a signal from a pause that ended before it got here
+                while (state.should_emu_pause && !state.should_emu_quit) {
+                    state.pause_event.wait();
+                }
+
+                state.symsys->unpause();
             }
         }
 

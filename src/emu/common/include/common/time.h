@@ -91,6 +91,12 @@ namespace eka2l1::common {
         virtual void start() = 0;
         virtual void stop() = 0;
 
+        /**
+         * @brief Continue counting from where stop() froze the timer.
+         * @returns Microseconds the timer was frozen for, 0 if it was running.
+         */
+        virtual std::uint64_t resume() = 0;
+
         virtual bool set_target_frequency(const std::uint32_t freq) = 0;
 
         virtual std::uint64_t ticks() = 0;

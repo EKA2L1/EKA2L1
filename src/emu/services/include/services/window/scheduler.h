@@ -36,17 +36,6 @@ namespace eka2l1::epoc {
     class animation_scheduler;
     struct screen;
 
-    struct anim_due_callback_data {
-        int screen_number;
-        animation_scheduler *sched;
-        drivers::graphics_driver *driver;
-    };
-
-    struct sched_scan_callback_data {
-        animation_scheduler *sched;
-        drivers::graphics_driver *driver;
-    };
-
     /**
      * \brief A scheduler which schedules screen update.
      * 
@@ -77,12 +66,12 @@ namespace eka2l1::epoc {
 
         std::vector<anim_schedule> schedules_;
         std::vector<screen_state> states_;
-        std::vector<anim_due_callback_data> callback_datas_;
+        std::vector<drivers::graphics_driver *> due_drivers_;
 
         ntimer *timing_;
         kernel_system *kern_;
 
-        sched_scan_callback_data scan_callback_data_;
+        drivers::graphics_driver *scan_driver_;
 
         int anim_due_evt_;
         int callback_evt_;

@@ -21,6 +21,7 @@
  * along with this program. If not, see <http://www.gnu.org/licenses/>.
  */
 
+#include <atomic>
 #include <chrono>
 #include <common/algorithm.h>
 #include <common/platform.h>
@@ -165,26 +166,51 @@ namespace eka2l1::common {
     }
 
     struct basic_teletimer_micro : public teletimer {
-        std::uint64_t start_;
-        std::uint64_t end_;
+    private:
+        static constexpr std::uint64_t FROZEN_FLAG = 1ULL << 63;
+
+        // Start time while running, elapsed time plus FROZEN_FLAG while stopped. One word, so
+        // readers on other threads never see half of a stop or resume.
+        std::atomic<std::uint64_t> state_;
+        std::uint64_t stopped_at_;
 
         std::uint32_t target_freq_;
 
     public:
         explicit basic_teletimer_micro(const std::uint32_t freq)
-            : target_freq_(freq) {
+            : state_(FROZEN_FLAG)
+            , stopped_at_(0)
+            , target_freq_(freq) {
         }
 
         ~basic_teletimer_micro() override {
         }
 
         void start() override {
-            start_ = get_current_utc_time_in_microseconds_since_epoch();
-            end_ = 0;
+            state_ = get_current_utc_time_in_microseconds_since_epoch();
         }
 
         void stop() override {
-            end_ = get_current_utc_time_in_microseconds_since_epoch();
+            const std::uint64_t current = state_;
+            if (current & FROZEN_FLAG) {
+                return;
+            }
+
+            stopped_at_ = get_current_utc_time_in_microseconds_since_epoch();
+            state_ = (stopped_at_ - current) | FROZEN_FLAG;
+        }
+
+        std::uint64_t resume() override {
+            const std::uint64_t current = state_;
+            if (!(current & FROZEN_FLAG)) {
+                return 0;
+            }
+
+            const std::uint64_t now = get_current_utc_time_in_microseconds_since_epoch();
+            state_ = now - (current & ~FROZEN_FLAG);
+
+            // The host clock may have been set back meanwhile
+            return (now > stopped_at_) ? (now - stopped_at_) : 0;
         }
 
         bool set_target_frequency(const std::uint32_t freq) override {
@@ -197,19 +223,16 @@ namespace eka2l1::common {
         }
 
         std::uint64_t microseconds() override {
-            if (end_ == 0) {
-                return get_current_utc_time_in_microseconds_since_epoch() - start_;
+            const std::uint64_t current = state_;
+            if (current & FROZEN_FLAG) {
+                return current & ~FROZEN_FLAG;
             }
 
-            return end_ - start_;
+            return get_current_utc_time_in_microseconds_since_epoch() - current;
         }
 
         std::uint64_t nanoseconds() override {
-            if (end_ == 0) {
-                return get_current_utc_time_in_nanoseconds_since_epoch() - start_;
-            }
-
-            return end_ - start_;
+            return microseconds() * 1000;
         }
     };
 

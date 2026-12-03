@@ -52,6 +52,7 @@
 #include <string>
 
 #include <disasm/disasm.h>
+#include <drivers/audio/audio.h>
 #include <drivers/itc.h>
 #include <gdbstub/gdbstub.h>
 
@@ -163,6 +164,9 @@ namespace eka2l1 {
 
         std::atomic<bool> exit = false;
         std::atomic<bool> paused = false;
+
+        // The frontend's request, which device access and resets must preserve
+        bool pause_requested = false;
 
         std::unordered_map<uint32_t, hal_instance> hals_;
 
@@ -378,7 +382,7 @@ namespace eka2l1 {
         }
 
         void end_access() {
-            paused = false;
+            paused = pause_requested;
             mut.unlock();
         }
 
@@ -728,19 +732,33 @@ namespace eka2l1 {
 
         const std::lock_guard<std::mutex> guard(mut);
 
+        // Device access may have cleared it while this waited for the lock
+        paused = true;
+        pause_requested = true;
+
         if (timing_)
             timing_->set_paused(true);
+
+        if (adriver)
+            adriver->suspend(drivers::audio_suspend_reason_emulation);
 
         return true;
     }
 
     bool system_impl::unpause() {
-        paused = false;
-
         const std::lock_guard<std::mutex> guard(mut);
+        paused = false;
+        pause_requested = false;
 
-        if (timing_)
-            timing_->set_paused(false);
+        if (timing_ && kern_) {
+            // The guest wall clock follows the host across a pause; the lock keeps
+            // callbacks from reading it before it has caught up.
+            const std::lock_guard<kernel_system> kern_guard(*kern_);
+            kern_->advance_base_time(timing_->set_paused(false));
+        }
+
+        if (adriver)
+            adriver->resume(drivers::audio_suspend_reason_emulation);
 
         return true;
     }
@@ -1453,6 +1471,10 @@ namespace eka2l1 {
 
         if (timing_) {
             timing_->reset();
+
+            if (pause_requested) {
+                timing_->set_paused(true);
+            }
         }
 
         hals_.clear();

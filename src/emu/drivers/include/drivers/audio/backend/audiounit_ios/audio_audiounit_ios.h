@@ -38,8 +38,7 @@ namespace eka2l1::drivers {
 
         std::uint32_t native_sample_rate() override;
 
-        void suspend() override;
-        void resume() override;
+        void resume(const audio_suspend_reason reason) override;
 
         void register_stream(audiounit_ios_stream_base *stream);
         void unregister_stream(audiounit_ios_stream_base *stream);

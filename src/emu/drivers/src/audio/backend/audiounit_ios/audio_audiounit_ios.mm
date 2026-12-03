@@ -66,12 +66,14 @@ namespace eka2l1::drivers {
         return 48000;
     }
 
-    void audiounit_ios_audio_driver::suspend() {
-        audio_driver::suspend();
-    }
+    void audiounit_ios_audio_driver::resume(const audio_suspend_reason reason) {
+        if (!suspending(reason)) {
+            return;
+        }
 
-    void audiounit_ios_audio_driver::resume() {
-        if (!suspending()) {
+        // Only a host suspension deactivates the session
+        if (reason != audio_suspend_reason_host) {
+            audio_driver::resume(reason);
             return;
         }
 
@@ -85,7 +87,7 @@ namespace eka2l1::drivers {
                 stream->restart_after_session_activation();
             }
         }
-        audio_driver::resume();
+        audio_driver::resume(reason);
     }
 
     void audiounit_ios_audio_driver::register_stream(audiounit_ios_stream_base *stream) {

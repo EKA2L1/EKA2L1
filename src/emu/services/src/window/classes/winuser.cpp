@@ -123,9 +123,7 @@ namespace eka2l1::epoc {
         }
 
         if (in_visibility_delay_report_) {
-            ntimer *timer = client->get_ws().get_ntimer();
-            timer->unschedule_event(client->get_ws().get_deliver_delay_report_visiblity_event(),
-                reinterpret_cast<std::uint64_t>(this));
+            client->get_ws().cancel_visibility_report(visibility_report_id_);
         }
 
         set_visible(false);
@@ -883,11 +881,7 @@ namespace eka2l1::epoc {
         if (!in_visibility_delay_report_) {
             in_visibility_delay_report_ = true;
 
-            window_server &ws = client->get_ws();
-            ntimer *timer = ws.get_ntimer();
-
-            timer->schedule_event(epoc::WS_DELIVER_REPORT_VISIBILITY_INIT_DELAY, ws.get_deliver_delay_report_visiblity_event(),
-                reinterpret_cast<std::uint64_t>(this));
+            visibility_report_id_ = client->get_ws().schedule_visibility_report(this);
         } else {
             if (scr->need_update_visible_regions()) {
                 scr->recalculate_visible_regions();
