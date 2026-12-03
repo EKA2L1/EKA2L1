@@ -52,6 +52,7 @@
 #include <string>
 
 #include <disasm/disasm.h>
+#include <drivers/audio/audio.h>
 #include <drivers/itc.h>
 #include <gdbstub/gdbstub.h>
 
@@ -738,6 +739,9 @@ namespace eka2l1 {
         if (timing_)
             timing_->set_paused(true);
 
+        if (adriver)
+            adriver->suspend(drivers::audio_suspend_reason_emulation);
+
         return true;
     }
 
@@ -752,6 +756,9 @@ namespace eka2l1 {
             const std::lock_guard<kernel_system> kern_guard(*kern_);
             kern_->advance_base_time(timing_->set_paused(false));
         }
+
+        if (adriver)
+            adriver->resume(drivers::audio_suspend_reason_emulation);
 
         return true;
     }

@@ -40,6 +40,12 @@ namespace eka2l1::drivers {
     using master_audio_volume_change_callback = std::function<void(const std::uint32_t old, const std::uint32_t newv)>;
     using bank_change_callback = std::function<void(const midi_bank_type type, const host_path &new_path)>;
 
+    /// Independent holders of a suspension; output stays idle until all of them let go.
+    enum audio_suspend_reason : std::uint32_t {
+        audio_suspend_reason_host = 1 << 0,
+        audio_suspend_reason_emulation = 1 << 1
+    };
+
     class audio_driver : public driver {
         friend struct audio_output_stream;
 
@@ -52,7 +58,7 @@ namespace eka2l1::drivers {
         std::array<host_path, MIDI_BANK_TYPE_MAX> midi_banks_;
 
         std::uint32_t master_volume_ = 100;
-        std::atomic<bool> suspend_{false};
+        std::atomic<std::uint32_t> suspend_reasons_{0};
 
         std::mutex lock_;
 
@@ -91,15 +97,19 @@ namespace eka2l1::drivers {
         }
 
         bool suspending() const {
-            return suspend_.load();
+            return suspend_reasons_.load() != 0;
         }
 
-        virtual void suspend() {
-            suspend_.store(true);
+        bool suspending(const audio_suspend_reason reason) const {
+            return (suspend_reasons_.load() & reason) != 0;
         }
 
-        virtual void resume() {
-            suspend_.store(false);
+        void suspend(const audio_suspend_reason reason = audio_suspend_reason_host) {
+            suspend_reasons_.fetch_or(reason);
+        }
+
+        virtual void resume(const audio_suspend_reason reason = audio_suspend_reason_host) {
+            suspend_reasons_.fetch_and(~static_cast<std::uint32_t>(reason));
         }
 
         void master_volume(const std::uint32_t value);
