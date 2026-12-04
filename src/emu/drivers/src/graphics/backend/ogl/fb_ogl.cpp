@@ -89,7 +89,7 @@ namespace eka2l1::drivers {
                     ogl_texture *ostencil = reinterpret_cast<ogl_texture*>(stencil_buffer);
                     glFramebufferTexture2D(GL_FRAMEBUFFER, GL_STENCIL_ATTACHMENT, ((ostencil->get_total_dimensions() > 3)
                         ? GL_TEXTURE_CUBE_MAP_POSITIVE_X + face_index_of_stencil_buffer : GL_TEXTURE_2D),
-                        static_cast<GLuint>(depth_buffer->driver_handle()), 0);
+                        static_cast<GLuint>(stencil_buffer->driver_handle()), 0);
                 }
             }
         }

@@ -33,7 +33,7 @@
 namespace gnuVG {
 	MaskLayer::MaskLayer(Context* ctx, const GraphicState &state, VGint width, VGint height)
 		: Object(ctx) {
-		if(ctx->create_framebuffer(state,
+		if(!ctx->create_framebuffer(state,
 			   &framebuffer, VG_sRGBA_8888,
 			   width, height,
 			   VG_IMAGE_QUALITY_BETTER))

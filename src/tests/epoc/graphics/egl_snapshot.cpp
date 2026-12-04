@@ -16,9 +16,11 @@
 #include <dispatch/libraries/vg/gnuVG_context.hh>
 #include <dispatch/libraries/vg/gnuVG_font.hh>
 #include <dispatch/libraries/vg/gnuVG_image.hh>
+#include <dispatch/libraries/vg/gnuVG_mask.hh>
 #include <dispatch/libraries/vg/gnuVG_paint.hh>
 #include <dispatch/libraries/vg/gnuVG_path.hh>
 #include <drivers/graphics/graphics.h>
+#include <services/window/screen.h>
 
 #include <map>
 #include <vector>
@@ -33,6 +35,11 @@ namespace {
         std::array<std::uint16_t, 16> metadata_{};
 
         void create(const std::uint64_t slot, const std::string &content) {
+            // Creating an existing object again gives no slot
+            if (!slot) {
+                return;
+            }
+
             contents[next_] = content;
             *reinterpret_cast<drivers::handle *>(slot) = next_++;
         }
@@ -87,6 +94,10 @@ namespace {
 
                 case drivers::graphics_driver_create_texture:
                     create(cmd.data_[8], "texture");
+                    break;
+
+                case drivers::graphcis_driver_create_framebuffer:
+                    create(cmd.data_[6], "framebuffer");
                     break;
 
                 case drivers::graphics_driver_create_shader_module:
@@ -527,6 +538,98 @@ TEST_CASE("EGL snapshots restore OpenVG paths and matrices", "[egl_snapshot]") {
     rig.context->vgGetMatrix(matrix);
     CHECK(matrix[6] == 5.0f);
     CHECK(matrix[7] == 6.0f);
+}
+
+TEST_CASE("Relinking without shaders releases the program once", "[gles2]") {
+    es2_rig rig;
+    auto *vertex = rig.add_shader(drivers::shader_module_type::vertex, "void main() { gl_Position = vec4(0.0); }");
+    auto *fragment = rig.add_shader(drivers::shader_module_type::fragment, "void main() { gl_FragColor = vec4(1.0); }");
+    auto *program = rig.add(std::make_unique<gles_program_object>(*rig.context));
+    program->attach(vertex);
+    program->attach(fragment);
+    program->link(&rig.driver);
+    program->detach(fragment);
+    program->link(&rig.driver);
+    program->link(&rig.driver);
+
+    CHECK(program->handle_value() == 0);
+    CHECK(rig.context->linked_program_cleanup_.size() == 1);
+}
+
+TEST_CASE("A pooled framebuffer has one owner", "[gles2]") {
+    es2_rig rig;
+    epoc::config::screen screen_config{};
+    screen_config.modes = {
+        { 0, 1, { 16, 8 }, 0, "", epoc::display_mode::color16mu, epoc::display_mode::color16mu }
+    };
+    epoc::screen screen(0, screen_config);
+    egl_surface surface(nullptr, &screen, vec2{ 16, 8 }, 0, egl_config(0));
+    rig.context->draw_surface_ = &surface;
+    rig.context->read_surface_ = &surface;
+    const drivers::handle pooled = rig.make_handle("framebuffer");
+    rig.context->framebuffer_pool_.push(pooled);
+
+    gles_framebuffer_object *framebuffers[2];
+    for (auto &framebuffer : framebuffers) {
+        gles_driver_texture *color = rig.add_texture("color");
+        color->set_size({ 16, 8 });
+        color->set_internal_format(GL_RGBA_EMU);
+        framebuffer = rig.add(std::make_unique<gles_framebuffer_object>(*rig.context));
+        framebuffer->set_attachment(color, GL_COLOR_ATTACHMENT0_EMU, 0);
+        framebuffer->ready_for_draw(rig.controller, &rig.driver);
+    }
+
+    CHECK(framebuffers[0]->handle_value() == pooled);
+    CHECK(framebuffers[1]->handle_value() != pooled);
+    CHECK(rig.context->framebuffer_pool_.empty());
+    rig.context->draw_surface_ = nullptr;
+    rig.context->read_surface_ = nullptr;
+}
+
+TEST_CASE("Relinking the program in use makes it current again", "[gles2]") {
+    es2_rig rig;
+    auto *program = rig.add(std::make_unique<gles_program_object>(*rig.context));
+    program->attach(rig.add_shader(drivers::shader_module_type::vertex, "void main() { gl_Position = vec4(0.0); }"));
+    auto *fragment = rig.add_shader(drivers::shader_module_type::fragment, "void main() { gl_FragColor = vec4(1.0); }");
+    program->attach(fragment);
+    program->link(&rig.driver);
+    program->detach(fragment);
+    program->attach(rig.add_shader(drivers::shader_module_type::fragment, "void main() { gl_FragColor = vec4(0.0); }"));
+
+    rig.context->previous_using_program_ = program;
+    program->link(&rig.driver);
+
+    CHECK_FALSE(rig.context->previous_using_program_);
+}
+
+TEST_CASE("A framebuffer needs no color attachment", "[gles2]") {
+    es2_rig rig;
+    epoc::config::screen screen_config{};
+    screen_config.modes = {
+        { 0, 1, { 16, 8 }, 0, "", epoc::display_mode::color16mu, epoc::display_mode::color16mu }
+    };
+    epoc::screen screen(0, screen_config);
+    egl_surface surface(nullptr, &screen, vec2{ 16, 8 }, 0, egl_config(0));
+    rig.context->draw_surface_ = &surface;
+    rig.context->read_surface_ = &surface;
+
+    gles_driver_texture *depth = rig.add_texture("depth");
+    depth->set_size({ 16, 8 });
+    depth->set_internal_format(GL_DEPTH_COMPONENT16_EMU);
+    auto *framebuffer = rig.add(std::make_unique<gles_framebuffer_object>(*rig.context));
+    framebuffer->set_attachment(depth, GL_DEPTH_ATTACHMENT_EMU, 0);
+
+    CHECK(framebuffer->ready_for_draw(rig.controller, &rig.driver) == 0);
+    CHECK(framebuffer->handle_value() != 0);
+    rig.context->draw_surface_ = nullptr;
+    rig.context->read_surface_ = nullptr;
+}
+
+TEST_CASE("Mask layers can be created", "[openvg]") {
+    vg_rig rig;
+
+    CHECK_NOTHROW(rig.context->create<gnuVG::MaskLayer>(rig.state, 4, 4));
+    rig.flush();
 }
 
 TEST_CASE("EGL snapshots own their copies", "[egl_snapshot]") {

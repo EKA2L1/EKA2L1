@@ -2185,7 +2185,7 @@ namespace gnuVG {
 				return false;
 			}
 
-			cmd_builder_.recreate_texture(target->color_buffer, 2, 0, in_format, internal_format, dtype, nullptr, 0,
+			cmd_builder_.recreate_texture(target->color_buffer, 2, 0, internal_format, in_format, dtype, nullptr, 0,
 				eka2l1::vec3(target->width, target->height, 0) * draw_surface_->current_scale_);
 
 			target->scale_factor = draw_surface_->current_scale_;
@@ -2242,6 +2242,7 @@ namespace gnuVG {
 	}
 
 	void Context::render_to_framebuffer(const GraphicState &state, FrameBuffer* framebuffer) {
+		const FrameBuffer *previous_framebuffer = current_framebuffer;
 		current_framebuffer = framebuffer == nullptr ? (&screen_buffer) : framebuffer;
 
 		if ((framebuffer != &screen_buffer) && !link_buffers_for_framebuffer_and_scale(state, framebuffer)) {
@@ -2261,8 +2262,15 @@ namespace gnuVG {
 		if(current_framebuffer->width ==
 		   buffer_width &&
 		   current_framebuffer->height ==
-		   buffer_height)
+		   buffer_height) {
+			// Every framebuffer has its own stencil
+			if ((current_framebuffer != previous_framebuffer) && scissors_are_active && (nr_active_scissors > 0)) {
+				render_scissors(state);
+				pending_changes &= ~(SCISSOR_OPTION_CHANGED | SCISSOR_RECTS_CHANGED);
+			}
+
 			return; // we can stop here - all is same from here
+		}
 
 		buffer_width = current_framebuffer->width;
 		buffer_height = current_framebuffer->height;

@@ -684,7 +684,7 @@ namespace eka2l1::dispatch {
         }
 
         if (state_change_tracker_ & STATE_CHANGED_STENCIL_MASK_BACK) {
-            cmd_builder_.set_stencil_mask(drivers::rendering_face::back, stencil_mask_front_);
+            cmd_builder_.set_stencil_mask(drivers::rendering_face::back, stencil_mask_back_);
         }
 
         if (state_change_tracker_ & STATE_CHANGED_BLEND_FACTOR) {

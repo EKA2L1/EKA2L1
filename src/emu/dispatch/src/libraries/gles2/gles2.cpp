@@ -198,6 +198,11 @@ namespace eka2l1::dispatch {
         if (driver_handle_) {
             egl_context_es2 &es2_ctx = static_cast<egl_context_es2&>(context());
             es2_ctx.linked_program_cleanup_.push(driver_handle_);
+            driver_handle_ = 0;
+
+            if (es2_ctx.previous_using_program_ == this) {
+                es2_ctx.previous_using_program_ = nullptr;
+            }
         }
 
         dirty_uniform_locations_.clear();
@@ -521,11 +526,7 @@ APPLY_PENDING_ROUTES:
                 uniforms.emplace(location, std::move(info));
             }
         } else {
-            if (linked_) {
-                cleanup_current_driver_program();
-            }
-
-            driver_handle_ = 0;
+            cleanup_current_driver_program();
             linked_ = false;
             rebuild_needed_ = linked;
         }
@@ -642,6 +643,13 @@ APPLY_PENDING_ROUTES:
     }
 
     gles_shader_object::~gles_shader_object() {
+        // Programs may outlive this shader when a context tears down its objects.
+        delete_pending_ = false;
+        const auto programs = attached_programs_;
+        for (gles_program_object *program: programs) {
+            program->detach(this);
+        }
+
         cleanup_current_driver_module();
     }
     
@@ -1125,9 +1133,15 @@ APPLY_PENDING_ROUTES:
         if (!driver_handle_) {
             if (!es2_context.framebuffer_pool_.empty()) {
                 driver_handle_ = es2_context.framebuffer_pool_.top();
+                es2_context.framebuffer_pool_.pop();
+
+                // It still has the attachments of its previous owner
+                color_changed_ = true;
+                depth_changed_ = true;
+                stencil_changed_ = true;
             } else {
-                drivers::handle color_buffer_local = attached_color_->handle_value();
-                driver_handle_ = drivers::create_framebuffer(drv, &color_buffer_local, &attached_color_face_index_, 1,
+                drivers::handle color_buffer_local = attached_color_ ? attached_color_->handle_value() : 0;
+                driver_handle_ = drivers::create_framebuffer(drv, &color_buffer_local, &attached_color_face_index_, attached_color_ ? 1 : 0,
                     attached_depth_ ? attached_depth_->handle_value() : 0, attached_depth_face_index_,
                     attached_stencil_ ? attached_stencil_->handle_value() : 0, attached_stencil_face_index_);
 
