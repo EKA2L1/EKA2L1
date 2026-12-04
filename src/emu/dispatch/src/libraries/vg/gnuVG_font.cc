@@ -78,6 +78,26 @@ namespace gnuVG {
 			delete glyph;
 	}
 
+	void Font::snapshot_state(eka2l1::kernel::state_archive &ar) {
+		std::vector<Glyph> contents;
+
+		if (!ar.loading())
+			for (auto glyph : glyphs)
+				contents.push_back(*glyph);
+
+		ar(contents);
+
+		if (ar.loading()) {
+			for (auto glyph : glyphs)
+				delete glyph;
+
+			glyphs.clear();
+
+			for (auto &glyph : contents)
+				glyphs.push_back(new Glyph(glyph));
+		}
+	}
+
 	/* inherited virtual interface */
 	void Font::vgSetParameterf(VGint paramType, VGfloat value) {
 		context->set_error(VG_ILLEGAL_ARGUMENT_ERROR);

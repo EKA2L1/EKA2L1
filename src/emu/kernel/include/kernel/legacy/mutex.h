@@ -37,6 +37,8 @@ namespace eka2l1::kernel::legacy {
         void wait();
         void signal();
 
+        void snapshot_state(state_archive &ar) override;
+
         bool suspend_waiting_thread(thread *thr);
         bool unsuspend_waiting_thread(thread *thr);
     };

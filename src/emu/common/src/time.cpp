@@ -213,6 +213,12 @@ namespace eka2l1::common {
             return (now > stopped_at_) ? (now - stopped_at_) : 0;
         }
 
+        void set_frozen_microseconds(const std::uint64_t us) override {
+            if (state_ & FROZEN_FLAG) {
+                state_ = us | FROZEN_FLAG;
+            }
+        }
+
         bool set_target_frequency(const std::uint32_t freq) override {
             target_freq_ = freq;
             return true;

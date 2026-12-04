@@ -200,6 +200,8 @@ namespace eka2l1 {
 
     public:
         explicit applist_session(service::typical_server *svr, kernel::uid client_ss_uid, epoc::version client_ver);
+
+        void snapshot_state(kernel::state_archive &ar) override;
         void fetch(service::ipc_context *ctx);
 
         void get_filtered_apps_by_flags(service::ipc_context &ctx);
@@ -339,6 +341,9 @@ namespace eka2l1 {
 
     public:
         explicit applist_server(system *sys);
+
+        void snapshot_state(kernel::state_archive &ar) override;
+        void snapshot_shape(std::vector<std::uint64_t> &shape) const override;
         ~applist_server() override;
 
         // Recognition depends on the data and the name, not on server state, so this

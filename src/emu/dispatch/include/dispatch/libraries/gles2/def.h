@@ -51,6 +51,10 @@ namespace eka2l1::dispatch {
         bool delete_pending_;
         bool source_changed_;
 
+        // What the driver module is made of
+        std::string compiled_source_;
+        bool rebuild_needed_ = false;
+
         std::vector<gles_program_object*> attached_programs_;
         void cleanup_current_driver_module();
 
@@ -63,6 +67,14 @@ namespace eka2l1::dispatch {
         void attach_to(gles_program_object *program);
         void detach_from(gles_program_object *program);
         void delete_object();
+
+        void snapshot_state(kernel::state_archive &ar) override;
+        void drop_links() override;
+        bool finish_restore(drivers::graphics_driver *drv) override;
+
+        const std::string &get_compiled_source() const {
+            return compiled_source_;
+        }
 
         const std::string &get_source() const {
             return source_;
@@ -131,6 +143,11 @@ namespace eka2l1::dispatch {
         std::map<int, int> attrib_bind_routes_;
         std::map<int, int> attrib_bind_routes_reverse_;
         std::map<std::string, int> pending_attrib_binds_;
+
+        // What the driver program is made of
+        std::string linked_vertex_source_;
+        std::string linked_fragment_source_;
+        bool rebuild_needed_ = false;
  
         void cleanup_current_driver_program();
         void delete_from_object_store();
@@ -153,6 +170,11 @@ namespace eka2l1::dispatch {
         std::optional<int> get_routed_attribute_num(const int original_index, const bool reverse = false);
 
         bool prepare_for_draw();
+
+        void snapshot_state(kernel::state_archive &ar) override;
+        void drop_links() override;
+        void snapshot_links(kernel::state_archive &ar) override;
+        bool finish_restore(drivers::graphics_driver *drv) override;
 
         const std::string &get_link_log() const {
             return link_log_;
@@ -243,6 +265,7 @@ namespace eka2l1::dispatch {
         }
 
         void try_upscale();
+        void snapshot_state(kernel::state_archive &ar) override;
     };
 
     struct gles_framebuffer_object : public gles_driver_object, public gles_driver_texture_observer {
@@ -277,6 +300,9 @@ namespace eka2l1::dispatch {
         gles_object_type object_type() const override {
             return GLES_OBJECT_FRAMEBUFFER;
         }
+
+        void drop_links() override;
+        void snapshot_links(kernel::state_archive &ar) override;
     };
 
     struct gles2_vertex_attrib : public gles_vertex_attrib {
@@ -344,6 +370,7 @@ namespace eka2l1::dispatch {
 
         std::uint32_t bind_texture(const std::uint32_t target, const std::uint32_t tex) override;
         gles_driver_texture *binded_texture() override;
+        void snapshot_state(kernel::state_archive &ar) override;
 
         egl_context_type context_type() const override {
             return EGL_GLES2_CONTEXT;

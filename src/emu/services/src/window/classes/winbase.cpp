@@ -18,6 +18,7 @@
  * along with this program. If not, see <http://www.gnu.org/licenses/>.
  */
 
+#include <kernel/state_archive.h>
 #include <services/window/classes/winbase.h>
 #include <services/window/op.h>
 #include <services/window/opheader.h>
@@ -397,5 +398,10 @@ namespace eka2l1::epoc {
         }
 
         return false;
+    }
+
+    void window::snapshot_state(kernel::state_archive &ar) {
+        window_client_obj::snapshot_state(ar);
+        ar(scr, parent, sibling, child, priority, client_handle, focus_group_change_event_handle, flags, black_map, white_map);
     }
 }

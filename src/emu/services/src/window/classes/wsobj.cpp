@@ -18,6 +18,7 @@
  * along with this program. If not, see <http://www.gnu.org/licenses/>.
  */
 
+#include <typeinfo>
 #include <common/log.h>
 #include <services/window/classes/wsobj.h>
 #include <services/window/common.h>
@@ -39,5 +40,11 @@ namespace eka2l1::epoc {
     bool window_client_obj::execute_command(eka2l1::service::ipc_context &ctx, eka2l1::ws_cmd &cmd) {
         LOG_ERROR(SERVICE_WINDOW, "Unimplemented command handler for object with handle: 0x{:x}", cmd.obj_handle);
         return false;
+    }
+
+    void window_client_obj::snapshot_shape(std::vector<std::uint64_t> &shape) const {
+        shape.push_back(id);
+        shape.push_back(reinterpret_cast<std::uintptr_t>(this));
+        shape.push_back(typeid(*this).hash_code());
     }
 }

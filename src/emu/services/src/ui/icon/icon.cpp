@@ -17,6 +17,7 @@
  * along with this program. If not, see <http://www.gnu.org/licenses/>.
  */
 
+#include <kernel/state_archive.h>
 #include <common/path_types.h>
 #include <services/fbs/fbs.h>
 #include <services/ui/icon/icon.h>
@@ -498,5 +499,10 @@ namespace eka2l1 {
         item.use_count = 1;
 
         icons.push_back(item);
+    }
+
+    void akn_icon_server::snapshot_state(kernel::state_archive &ar) {
+        service::typical_server::snapshot_state(ar);
+        ar(init_data, flags, icons);
     }
 }

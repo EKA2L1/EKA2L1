@@ -360,11 +360,46 @@ namespace eka2l1 {
 
             if (wait_object_timeout_callback_type == -1) {
                 wait_object_timeout_callback_type = timing->register_event("ThreadWaitObjectTimeoutCallbackType",
-                    [kern](std::uint64_t user, int) { wait_object_timeout_callback(kern, user); });
+                    [kern](std::uint64_t user, int) { wait_object_timeout_callback(kern, user); }, true);
             }
 
             // Add thread to process's thread list
             owner->get_thread_list().push(&process_thread_link);
+        }
+
+        void thread::snapshot_state(state_archive &ar) {
+            kernel_obj::snapshot_state(ar);
+
+            ar(state, backup_state, ctx, priority, last_priority, real_priority, usrdata, time, timeslice,
+                request_sema, flags, sync_msg, leave_depth, wakeup_handle, rendezvous_reason, exit_reason,
+                sleep_level, clock_poll_source, clock_poll_value, clock_poll_repeats, exit_type, exit_category,
+                logon_requests, rendezvous_requests, create_time, last_run_time, total_real_run_time,
+                sleep_nof_sts, scheduler_link, wait_link, pending_link, suspend_link, process_thread_link,
+                closing_libs, exception_handler, exception_mask, trap_stack, cached_detach_eps, cached_detach,
+                is_in_timeout, wait_obj);
+
+            thread_handles.snapshot_state(ar);
+
+            if (ldata) {
+                ar(ldata->tls_slots);
+            }
+        }
+
+        void thread::snapshot_shape(std::vector<std::uint64_t> &shape) const {
+            shape.push_back(static_cast<std::uint64_t>(exit_type));
+            shape.push_back(ldata ? 1 : 0);
+        }
+
+        void thread::destroy_tls_slots() {
+            if (ldata) {
+                std::destroy_at(&ldata->tls_slots);
+            }
+        }
+
+        void thread::create_tls_slots() {
+            if (ldata) {
+                new (&ldata->tls_slots) decltype(ldata->tls_slots)();
+            }
         }
 
         int thread::destroy() {

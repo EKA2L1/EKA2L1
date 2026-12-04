@@ -68,6 +68,8 @@ namespace eka2l1 {
 
         explicit akn_icon_server(eka2l1::system *sys);
 
+        void snapshot_state(kernel::state_archive &ar) override;
+
         void retrieve_icon(service::ipc_context *ctx);
         void free_bitmap(service::ipc_context *ctx);
 

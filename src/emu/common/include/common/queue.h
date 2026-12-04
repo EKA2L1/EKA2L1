@@ -143,6 +143,10 @@ namespace eka2l1 {
         std::size_t size() const {
             return queue.size();
         }
+
+        cn_queue<T, Container> &underlying_unsafe() {
+            return queue;
+        }
     };
 
     /**

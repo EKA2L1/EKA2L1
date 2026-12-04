@@ -17,6 +17,7 @@
  * along with this program. If not, see <http://www.gnu.org/licenses/>.
  */
 
+#include <kernel/state_archive.h>
 #include <services/window/classes/dsa.h>
 #include <services/window/classes/winbase.h>
 #include <services/window/classes/wingroup.h>
@@ -834,13 +835,7 @@ namespace eka2l1::epoc {
             dsa_disp_mode_initial = new_mode->dsa_disp_mode;
             reset_framebuffer_tracking();
 
-            if (drv && dsa_texture) {
-                drivers::graphics_command_builder builder;
-                builder.destroy_bitmap(dsa_texture);
-                auto commands = builder.retrieve_command_list();
-                drv->submit_command_list(commands);
-                dsa_texture = 0;
-            }
+            discard_dsa_texture(drv);
         }
 
         resize(drv, new_mode->size);
@@ -1097,5 +1092,42 @@ namespace eka2l1::epoc {
         }
 
         try_change_display_rescale(driver, correct_display_scale_factor);
+    }
+
+    void screen::snapshot_state(kernel::state_archive &ar) {
+        ar(disp_mode, dsa_disp_mode, dsa_disp_mode_initial, framebuffer_depth, crr_mode, physical_mode, focus,
+            default_owning_group, pointer_areas_, pointer_cursor_pos_, min_row_pixels_, active_dsa_count_,
+            direct_framebuffer_mapped, direct_framebuffer, server_redraw_region_);
+
+        // The rest of the flags are the user's settings
+        static constexpr std::uint32_t GUEST_FLAGS = FLAG_NEED_RECALC_VISIBLE | FLAG_AUTO_CLEAR_BACKGROUND
+            | FLAG_SERVER_REDRAW_PENDING | FLAG_CLIENT_REDRAW_PENDING;
+
+        std::uint32_t guest_flags = flags_ & GUEST_FLAGS;
+        ar(guest_flags);
+        flags_ = (flags_ & ~GUEST_FLAGS) | guest_flags;
+
+        root->snapshot_state(ar);
+
+        if (host_launcher_group) {
+            host_launcher_group->snapshot_state(ar);
+        }
+    }
+
+    void screen::discard_dsa_texture(drivers::graphics_driver *driver) {
+        if (driver && dsa_texture) {
+            drivers::graphics_command_builder builder;
+            builder.destroy_bitmap(dsa_texture);
+            auto commands = builder.retrieve_command_list();
+            driver->submit_command_list(commands);
+            dsa_texture = 0;
+        }
+    }
+
+    // The guest already knows this mode, so only the host side hears about the change.
+    void screen::apply_restored_mode(drivers::graphics_driver *driver, const int old_mode) {
+        discard_dsa_texture(driver);
+        resize(driver, current_mode().size);
+        fire_screen_mode_change_callbacks(old_mode);
     }
 }

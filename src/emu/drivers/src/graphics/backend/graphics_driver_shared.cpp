@@ -201,6 +201,26 @@ namespace eka2l1::drivers {
         fb = make_framebuffer(driver, { tex.get() }, { 0 }, ds_tex.get(), 0, depth_bits == 16 ? nullptr : ds_tex.get(), 0);
     }
 
+    bool bitmap::copy_from(graphics_driver *driver, bitmap &source) {
+        if (source.fb && !fb) {
+            init_fb(driver);
+        }
+
+        const std::uint64_t last_driver_handle = tex->driver_handle();
+
+        if (!tex->copy_from(driver, *source.tex)) {
+            return false;
+        }
+
+        if (fb && (tex->driver_handle() != last_driver_handle)) {
+            fb->bind(driver, framebuffer_bind_read_draw);
+            fb->set_color_buffer(tex.get(), 0, 0);
+            fb->unbind(driver);
+        }
+
+        return !source.ds_tex || !ds_tex || ds_tex->copy_from(driver, *source.ds_tex);
+    }
+
     shared_graphics_driver::shared_graphics_driver(const graphic_api gr_api)
         : graphics_driver(gr_api)
         , binding(nullptr)
@@ -233,6 +253,18 @@ namespace eka2l1::drivers {
 
         graphic_objects.push_back(std::move(instance));
         return graphic_objects.size();
+    }
+
+    drivers::handle shared_graphics_driver::append_bitmap(bitmap_ptr instance) {
+        auto free_slot = std::find(bmp_textures.begin(), bmp_textures.end(), nullptr);
+
+        if (free_slot != bmp_textures.end()) {
+            *free_slot = std::move(instance);
+            return (std::distance(bmp_textures.begin(), free_slot) + 1) | HANDLE_BITMAP;
+        }
+
+        bmp_textures.push_back(std::move(instance));
+        return bmp_textures.size() | HANDLE_BITMAP;
     }
 
     bool shared_graphics_driver::delete_graphics_object(const drivers::handle handle) {
@@ -447,18 +479,7 @@ namespace eka2l1::drivers {
 
         unpack_u64_to_2u32(cmd.data_[0], size.x, size.y);
 
-        // Find free slot
-        auto slot_free = std::find(bmp_textures.begin(), bmp_textures.end(), nullptr);
-
-        if (slot_free != bmp_textures.end()) {
-            *slot_free = std::make_unique<bitmap>(this, size, static_cast<int>(bpp), static_cast<std::uint32_t>(cmd.data_[3]));
-            *result = std::distance(bmp_textures.begin(), slot_free) + 1;
-        } else {
-            bmp_textures.push_back(std::make_unique<bitmap>(this, size, static_cast<int>(bpp), static_cast<std::uint32_t>(cmd.data_[3])));
-            *result = bmp_textures.size();
-        }
-
-        *result |= HANDLE_BITMAP;
+        *result = append_bitmap(std::make_unique<bitmap>(this, size, static_cast<int>(bpp), static_cast<std::uint32_t>(cmd.data_[3])));
 
         // Notify
         finish(cmd.status_, 0);
@@ -1168,6 +1189,79 @@ namespace eka2l1::drivers {
         fb->set_depth_stencil_buffer(depth_buffer_obj, stencil_buffer_obj, depth_face_index, stencil_face_index);
     }
 
+    bool shared_graphics_driver::copy_object(object_copy &copy) {
+        if (copy.kind_ == object_copy::kind_bitmap) {
+            bitmap *source = get_bitmap(copy.source_);
+
+            if (!source) {
+                return false;
+            }
+
+            if (!copy.dest_) {
+                copy.dest_ = append_bitmap(std::make_unique<bitmap>(this, source->tex->get_size(), source->bpp, source->depth_bits));
+            }
+
+            bitmap *dest = get_bitmap(copy.dest_);
+            return dest && dest->copy_from(this, *source);
+        }
+
+        graphics_object *source = get_graphics_object(copy.source_);
+
+        if (!source) {
+            return false;
+        }
+
+        if (!copy.dest_) {
+            graphics_object_instance instance;
+
+            switch (copy.kind_) {
+            case object_copy::kind_texture:
+                instance = make_texture(this);
+                break;
+
+            case object_copy::kind_renderbuffer:
+                instance = make_renderbuffer(this);
+                break;
+
+            default:
+                instance = make_buffer(this);
+                break;
+            }
+
+            copy.dest_ = append_graphics_object(instance);
+        }
+
+        graphics_object *dest = get_graphics_object(copy.dest_);
+
+        if (!dest) {
+            return false;
+        }
+
+        switch (copy.kind_) {
+        case object_copy::kind_texture:
+            return static_cast<texture *>(dest)->copy_from(this, *static_cast<texture *>(source));
+
+        case object_copy::kind_renderbuffer:
+            return static_cast<renderbuffer *>(dest)->copy_from(this, *static_cast<renderbuffer *>(source));
+
+        default:
+            return static_cast<buffer *>(dest)->copy_from(this, *static_cast<buffer *>(source));
+        }
+    }
+
+    void shared_graphics_driver::copy_objects(command &cmd) {
+        object_copy *copies = reinterpret_cast<object_copy *>(cmd.data_[0]);
+        const std::size_t count = static_cast<std::size_t>(cmd.data_[1]);
+
+        bool result = true;
+
+        for (std::size_t i = 0; i < count; i++) {
+            result = copy_object(copies[i]) && result;
+        }
+
+        finish(cmd.status_, result ? 0 : -1);
+    }
+
     void shared_graphics_driver::dispatch(command &cmd) {
         switch (cmd.opcode_) {
         case graphics_driver_create_bitmap: {
@@ -1289,6 +1383,10 @@ namespace eka2l1::drivers {
 
         case graphics_driver_set_max_mip_level:
             set_max_mip_level(cmd);
+            break;
+
+        case graphics_driver_copy_objects:
+            copy_objects(cmd);
             break;
 
         case graphics_driver_set_framebuffer_color_buffer:

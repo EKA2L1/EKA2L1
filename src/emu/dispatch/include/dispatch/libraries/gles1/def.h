@@ -287,6 +287,7 @@ namespace eka2l1::dispatch {
         bool is_enabled(const std::uint32_t feature, bool &enabled) override;
         bool get_data(drivers::graphics_driver *drv, const std::uint32_t feature, void *data, gles_get_data_type data_type) override;
         std::uint32_t bind_texture(const std::uint32_t target, const std::uint32_t tex) override;
+        void snapshot_state(kernel::state_archive &ar) override;
     };
 
     std::vector<std::uint32_t> gles1_logic_op_indices(drivers::graphics_primitive_mode mode,

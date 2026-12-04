@@ -65,12 +65,18 @@ namespace eka2l1 {
                 callback_type = timing->register_event("TimerCallback",
                     [kern_of_event](std::uint64_t user, int ns_late) {
                         timer_callback(kern_of_event, user, ns_late);
-                    });
+                    }, true);
             }
         }
 
-        timer::~timer() {
+        int timer::destroy() {
             timing->unschedule_event(callback_type, static_cast<std::uint64_t>(unique_id()));
+            return kernel_obj::destroy();
+        }
+
+        void timer::snapshot_state(state_archive &ar) {
+            kernel_obj::snapshot_state(ar);
+            ar(info, outstanding, activate_defer_count_, last_lock_tick_, lock_request_, lock_synchronizing_);
         }
 
         bool timer::schedule_at(kernel::thread *requester, eka2l1::ptr<epoc::request_status> sts,

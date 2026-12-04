@@ -134,6 +134,8 @@ namespace eka2l1 {
 
             /*! \brief Notify the request that there is data change */
             void notify_request(const std::int32_t err);
+
+            void snapshot_state(kernel::state_archive &ar) override;
         };
 
         struct property_reference : public kernel::kernel_obj {
@@ -165,6 +167,8 @@ namespace eka2l1 {
              * \returns  True on success and pending notify request is not empty.
              */
             bool cancel();
+
+            void snapshot_state(kernel::state_archive &ar) override;
         };
     }
 }

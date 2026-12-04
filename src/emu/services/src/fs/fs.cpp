@@ -38,7 +38,9 @@
 #include <common/wildcard.h>
 
 #include <kernel/kernel.h>
+#include <kernel/state_archive.h>
 #include <system/epoc.h>
+#include <vfs/journal.h>
 #include <vfs/vfs.h>
 
 #include <common/path.h>
@@ -172,6 +174,39 @@ namespace eka2l1 {
         io_system *io = sys->get_io_system();
         for (const guest_path &path: temporary_file_cleanset_) {
             io->delete_entry(eka2l1::guest_path{path});
+        }
+    }
+
+    void fs_server_client::snapshot_state(kernel::state_archive &ar) {
+        typical_session::snapshot_state(ar);
+        ar(ss_path, notify_entries, dismount_notify_, disk_space_notify_, should_notify_failures);
+    }
+
+    void fs_server::snapshot_state(kernel::state_archive &ar) {
+        typical_server::snapshot_state(ar);
+        ar(attribs, default_sys_path, flags, temporary_file_cleanset_);
+
+        io_system *io = sys->get_io_system();
+
+        // Taken after the nodes flushed, and gone back to while they are all closed
+        file_journal::mark_type files;
+
+        if (!ar.loading()) {
+            files = io->journal().mark();
+        }
+
+        ar(files);
+
+        if (ar.loading()) {
+            if (!io->journal().rollback(files)) {
+                LOG_ERROR(SERVICE_EFSRV, "Files can't be brought back to the loaded snapshot");
+            }
+
+            for (auto &obj : obj_con) {
+                if (fs_node *node = dynamic_cast<fs_node *>(obj.get())) {
+                    node->reopen_file(io);
+                }
+            }
         }
     }
 
@@ -365,9 +400,11 @@ namespace eka2l1 {
 
         // If exists, delete it so the new file can be replaced
         if (io->exist(eka2l1::guest_path{dest})) {
+            io->journal().touch(dest);
             io->delete_entry(eka2l1::guest_path{dest});
         }
 
+        io->journal().touch_move(target, dest);
         bool res = io->rename(target, dest);
 
         if (!res) {
@@ -409,6 +446,7 @@ namespace eka2l1 {
             return;
         }
 
+        io->journal().touch_move(target, dest);
         bool res = io->rename(target, dest);
 
         if (!res) {
@@ -436,6 +474,7 @@ namespace eka2l1 {
 
         io_system *io = ctx->sys->get_io_system();
 
+        io->journal().touch(path);
         bool success = io->delete_entry(eka2l1::guest_path{path});
 
         if (!success) {
@@ -604,6 +643,8 @@ namespace eka2l1 {
             ctx->complete(epoc::error_none);
             return;
         }
+
+        io->journal().touch(private_path);
 
         if (!io->create_directory(private_path)) {
             ctx->complete(epoc::error_permission_denied);
@@ -886,6 +927,8 @@ namespace eka2l1 {
         bool res = false;
 
         if (!io->exist(eka2l1::guest_path{dir.value()})) {
+            io->journal().touch(guest_path(eka2l1::file_directory(*dir)));
+
             if (*ctx->get_argument_value<std::int32_t>(1)) {
                 res = io->create_directories(eka2l1::guest_path{eka2l1::file_directory(*dir)});
             } else {
@@ -912,6 +955,7 @@ namespace eka2l1 {
         }
 
         io_system *io = ctx->sys->get_io_system();
+        io->journal().touch(dir.value());
         io->delete_entry(eka2l1::guest_path{dir.value()});
 
         ctx->complete(epoc::error_none);

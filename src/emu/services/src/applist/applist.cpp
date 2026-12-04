@@ -18,6 +18,7 @@
  * along with this program. If not, see <http://www.gnu.org/licenses/>.
  */
 
+#include <kernel/state_archive.h>
 #include <common/path_types.h>
 #include <services/applist/applist.h>
 #include <services/applist/op.h>
@@ -1930,5 +1931,25 @@ namespace eka2l1 {
 
     void applist_server::add_app_uid_to_host_launch_name(const epoc::uid app_uid, const std::u16string &host_launch_name) {
         uids_app_to_executable.emplace(app_uid, host_launch_name);
+    }
+
+    void applist_session::snapshot_state(kernel::state_archive &ar) {
+        service::typical_session::snapshot_state(ar);
+        ar(current_index_, flags_mask_, flags_match_value_, requested_screen_mode_, filter_method_, list_change_notify_);
+    }
+
+    void applist_server::snapshot_state(kernel::state_archive &ar) {
+        service::typical_server::snapshot_state(ar);
+        ar(regs, uids_app_to_executable, flags);
+    }
+
+    // Package installation is not rolled back, so neither can the list of what is installed be
+    void applist_server::snapshot_shape(std::vector<std::uint64_t> &shape) const {
+        service::typical_server::snapshot_shape(shape);
+
+        for (const auto &reg : regs) {
+            shape.push_back(reg.mandatory_info.uid);
+            shape.push_back(reg.last_rsc_modified);
+        }
     }
 }

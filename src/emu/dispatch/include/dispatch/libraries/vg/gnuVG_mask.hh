@@ -42,6 +42,8 @@ namespace gnuVG {
 		virtual ~MaskLayer();
 
 		void free_resources(const GraphicState &state) override;
+		void snapshot_state(eka2l1::kernel::state_archive &ar) override;
+		eka2l1::drivers::handle *snapshot_texture() override;
 
 		/* OpenVG equivalent API - MaskLayer manipulation */
 		void vgFillMaskLayer(const GraphicState &state, VGint x, VGint y, VGint width, VGint height, VGfloat value);

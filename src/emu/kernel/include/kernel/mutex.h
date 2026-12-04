@@ -100,6 +100,8 @@ namespace eka2l1 {
             */
             bool suspend_thread(thread *thr);
             bool unsuspend_thread(thread *thr);
+
+            void snapshot_state(state_archive &ar) override;
         };
     }
 }

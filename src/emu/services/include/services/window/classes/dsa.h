@@ -56,6 +56,8 @@ namespace eka2l1::epoc {
         explicit dsa(window_server_client_ptr client);
         ~dsa() override;
 
+        void snapshot_state(kernel::state_archive &ar) override;
+
         void visible_region_changed(const common::region &new_region);
 
         // complete_request: whether the outstanding "must stop" request has to be completed by the

@@ -63,5 +63,7 @@ namespace eka2l1::kernel {
 
         bool receive(void *target_buffer, const std::uint32_t buffer_size);
         bool send(const void *target_data, const std::uint32_t buffer_size);
+
+        void snapshot_state(state_archive &ar) override;
     };
 }

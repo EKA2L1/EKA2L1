@@ -323,8 +323,11 @@ namespace eka2l1 {
 
     using drive_change_callback_and_data = std::pair<drive_change_notify_callback, void *>;
 
+    class file_journal;
+
     class io_system {
     private:
+        std::unique_ptr<file_journal> journal_;
         std::map<filesystem_id, file_system_inst> filesystems;
         std::mutex access_lock;
 
@@ -337,6 +340,10 @@ namespace eka2l1 {
     public:
         explicit io_system();
         ~io_system();
+
+        file_journal &journal() {
+            return *journal_;
+        }
 
         void set_product_code(const std::string &pc);
         void set_epoc_ver(const epocver ver);

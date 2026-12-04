@@ -129,6 +129,11 @@ namespace eka2l1::kernel {
         return true;
     }
 
+    void msg_queue::snapshot_state(state_archive &ar) {
+        kernel_obj::snapshot_state(ar);
+        ar(msgs_, avail_notifies_, free_notifies_);
+    }
+
     bool msg_queue::send(const void *target_data, const std::uint32_t buffer_size) {
         if (buffer_size > max_msg_length_) {
             return false;

@@ -34,6 +34,7 @@
 #include <services/window/common.h>
 
 #include <kernel/kernel.h>
+#include <kernel/state_archive.h>
 #include <system/epoc.h>
 #include <utils/err.h>
 #include <utils/guest/akn.h>
@@ -446,12 +447,27 @@ namespace eka2l1 {
     };
 
     fbsbitmap::~fbsbitmap() {
+        on_retire();
+    }
+
+    void fbsbitmap::on_retire() {
         if (serv_)
             serv_->free_bitmap(this);
 
         if (clean_bitmap) {
             clean_bitmap->deref();
         }
+
+        on_discard();
+    }
+
+    void fbsbitmap::on_discard() {
+        serv_ = nullptr;
+        clean_bitmap = nullptr;
+    }
+
+    void fbsbitmap::snapshot_state(kernel::state_archive &ar) {
+        ar(bitmap_, serv_, shared_, clean_bitmap, support_dirty_bitmap, compress_done_nof, reserved_height_each_side_);
     }
 
     fbsbitmap *fbsbitmap::final_clean() {

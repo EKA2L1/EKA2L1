@@ -192,6 +192,20 @@ namespace eka2l1 {
             return mmc_impl_->base(pr ? pr->get_mem_model() : nullptr);
         }
 
+        void chunk::snapshot_shape(std::vector<std::uint64_t> &shape) const {
+            shape.push_back(max_size());
+
+            if (!mmc_impl_) {
+                return;
+            }
+
+            // Covers which processes have the chunk mapped, and where
+            for (const auto &obj : kern->get_process_list()) {
+                process *pr = reinterpret_cast<process *>(obj.get());
+                shape.push_back(pr->get_mem_model() ? mmc_impl_->base(pr->get_mem_model()) : 0);
+            }
+        }
+
         const std::size_t chunk::max_size() const {
             return mmc_impl_ ? mmc_impl_->max() : 0;
         }

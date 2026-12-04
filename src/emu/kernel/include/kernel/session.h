@@ -107,6 +107,9 @@ namespace eka2l1 {
             }
 
             void set_slot_free(ipc_msg *msg);
+
+            void snapshot_state(kernel::state_archive &ar) override;
+            void snapshot_shape(std::vector<std::uint64_t> &shape) const override;
         };
     }
 }

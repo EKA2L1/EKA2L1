@@ -46,6 +46,14 @@ namespace gnuVG {
 		}
 	}
 
+	void MaskLayer::snapshot_state(eka2l1::kernel::state_archive &ar) {
+		context->snapshot_framebuffer(ar, framebuffer);
+	}
+
+	eka2l1::drivers::handle *MaskLayer::snapshot_texture() {
+		return &framebuffer.color_buffer;
+	}
+
 	MaskLayer::~MaskLayer() {
 	}
 

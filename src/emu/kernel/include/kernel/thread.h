@@ -496,6 +496,14 @@ namespace eka2l1 {
             }
 
             stack_info get_stack_info();
+
+            void snapshot_state(state_archive &ar) override;
+            void snapshot_shape(std::vector<std::uint64_t> &shape) const override;
+
+            // The TLS slots are a host container living inside guest memory, so it has to be
+            // taken out while that memory is overwritten.
+            void destroy_tls_slots();
+            void create_tls_slots();
         };
 
         using thread_ptr = kernel::thread *;

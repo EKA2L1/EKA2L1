@@ -101,6 +101,15 @@ namespace eka2l1 {
             return ipc_msg_ptr(nullptr);
         }
 
+        void session::snapshot_state(kernel::state_archive &ar) {
+            kernel_obj::snapshot_state(ar);
+            ar(msgs_pool, disconnect_msg_, in_progress_msgs_, cookie_address, associated_handle, headless_, shmode_);
+        }
+
+        void session::snapshot_shape(std::vector<std::uint64_t> &shape) const {
+            shape.push_back(svr ? 1 : 0);
+        }
+
         void session::set_slot_free(ipc_msg *msg) {
             auto wrap_msg = std::find_if(msgs_pool.begin(), msgs_pool.end(),
                 [&](const auto &wrap_msg) { return wrap_msg.second == msg; });

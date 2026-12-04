@@ -30,7 +30,7 @@ namespace eka2l1::dispatch {
     protected:
         friend struct dispatcher;
 
-        std::vector<std::unique_ptr<T>> objs_;
+        std::vector<std::shared_ptr<T>> objs_;
         std::mutex lock_;
 
     public:
@@ -102,7 +102,7 @@ namespace eka2l1::dispatch {
          * \param       out     Vector the matching objects are appended to.
          */
         template <typename Predicate>
-        void detach_objects_if(Predicate pred, std::vector<std::unique_ptr<T>> &out) {
+        void detach_objects_if(Predicate pred, std::vector<std::shared_ptr<T>> &out) {
             const std::lock_guard<std::mutex> guard(lock_);
 
             for (auto &obj : objs_) {
@@ -112,12 +112,22 @@ namespace eka2l1::dispatch {
             }
         }
 
-        typename std::vector<std::unique_ptr<T>>::iterator begin() {
+        typename std::vector<std::shared_ptr<T>>::iterator begin() {
             return objs_.begin();
         }
 
-        typename std::vector<std::unique_ptr<T>>::iterator end() {
+        typename std::vector<std::shared_ptr<T>>::iterator end() {
             return objs_.end();
+        }
+
+        std::vector<std::shared_ptr<T>> objects() {
+            const std::lock_guard<std::mutex> guard(lock_);
+            return objs_;
+        }
+
+        void objects(const std::vector<std::shared_ptr<T>> &objs) {
+            const std::lock_guard<std::mutex> guard(lock_);
+            objs_ = objs;
         }
 
         void clear() {

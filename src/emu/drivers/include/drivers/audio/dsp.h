@@ -85,6 +85,20 @@ namespace eka2l1::drivers {
             return samples_played_.load(std::memory_order_relaxed) * sizeof(std::uint16_t);
         }
 
+        // Accounts for audio that went through before
+        void restore_stat(const std::size_t played, const std::size_t copied) {
+            samples_played_.store(played, std::memory_order_relaxed);
+            samples_copied_.store(copied, std::memory_order_relaxed);
+        }
+
+        const std::uint32_t frequency() const {
+            return freq_;
+        }
+
+        const std::uint32_t channel_count() const {
+            return channels_;
+        }
+
         virtual const four_cc format() const {
             return format_;
         }

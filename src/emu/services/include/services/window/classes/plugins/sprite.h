@@ -32,6 +32,8 @@ namespace eka2l1::epoc {
         eka2l1::vec2 position;
 
         bool execute_command(service::ipc_context &context, ws_cmd &cmd) override;
+
+        void snapshot_state(kernel::state_archive &ar) override;
         explicit sprite(window_server_client_ptr client, screen *scr, window *attached_window = nullptr,
             eka2l1::vec2 pos = eka2l1::vec2(0, 0));
     };

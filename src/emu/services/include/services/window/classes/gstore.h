@@ -29,9 +29,14 @@
 #include <cstdint>
 #include <functional>
 #include <memory>
+#include <vector>
 
 namespace eka2l1::drivers {
     class graphics_driver;
+}
+
+namespace eka2l1::kernel {
+    class state_archive;
 }
 
 namespace eka2l1::epoc {
@@ -191,7 +196,7 @@ namespace eka2l1::epoc {
         gdi_store_command_segment_redraw
     };
 
-    struct gdi_store_command_segment {
+    struct gdi_store_command_segment_data {
         gdi_store_command_segment_type type_;
         std::uint64_t creation_date_;
 
@@ -200,11 +205,20 @@ namespace eka2l1::epoc {
 
         std::vector<void*> font_objects_;
         std::vector<void*> bitmap_objects_;
+    };
 
+    // Owns a reference to each of its font and bitmap objects.
+    struct gdi_store_command_segment : public gdi_store_command_segment_data {
         ~gdi_store_command_segment();
 
         void add_command(gdi_store_command &cmd);
+
+        // Destroy without giving the references back, for when their counts come from a snapshot.
+        static void discard(std::unique_ptr<gdi_store_command_segment> &segment);
+        static std::unique_ptr<gdi_store_command_segment> adopt(gdi_store_command_segment_data &&data);
     };
+
+    void snapshot_segment(kernel::state_archive &ar, std::unique_ptr<gdi_store_command_segment> &segment);
 
     class gdi_store_command_collection {
     private:
@@ -229,6 +243,8 @@ namespace eka2l1::epoc {
         // everything older are merged instead of dropped.
         bool clean_old_nonredraw_segments(const segment_flattener &flatten = nullptr);
         void redraw_done();
+
+        void snapshot_state(kernel::state_archive &ar);
 
         gdi_store_command_segment *get_current_segment() const {
             return current_segment_;

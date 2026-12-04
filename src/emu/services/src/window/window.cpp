@@ -18,6 +18,7 @@
  * along with this program. If not, see <http://www.gnu.org/licenses/>.
  */
 
+#include <kernel/state_archive.h>
 #include <common/path_types.h>
 #include <algorithm>
 #include <services/window/io.h>
@@ -2916,6 +2917,140 @@ namespace eka2l1 {
 
         for (epoc::screen *scr = screens; scr; scr = scr->next) {
             scr->sync_screen_buffer = on;
+        }
+    }
+
+    void epoc::window_server_client::snapshot_state(kernel::state_archive &ar) {
+        ar(primary_device, last_obj, mod_notifies, screen_changes, error_notifies, focus_group_change_notifies);
+
+        redraws.snapshot_state(ar);
+        events.snapshot_state(ar);
+        priority_keys.snapshot_state(ar);
+
+        for (auto &object : objects) {
+            if (object) {
+                object->snapshot_state(ar);
+            }
+        }
+    }
+
+    void epoc::window_server_client::snapshot_shape(std::vector<std::uint64_t> &shape) const {
+        for (std::size_t i = 0; i < objects.size(); i++) {
+            if (objects[i]) {
+                shape.push_back(i);
+                objects[i]->snapshot_shape(shape);
+            }
+        }
+    }
+
+    void epoc::window_server_client::on_snapshot_restored() {
+        for (auto &object : objects) {
+            if (auto canvas = dynamic_cast<epoc::canvas_base *>(object.get())) {
+                canvas->on_snapshot_restored();
+            }
+        }
+    }
+
+    std::vector<epoc::window_server_client *> window_server::sorted_clients() const {
+        std::vector<std::pair<std::uint64_t, epoc::window_server_client *>> ids;
+
+        for (const auto &[id, client] : clients) {
+            ids.emplace_back(id, client.get());
+        }
+
+        std::sort(ids.begin(), ids.end());
+        std::vector<epoc::window_server_client *> sorted;
+
+        for (const auto &[id, client] : ids) {
+            sorted.push_back(client);
+        }
+
+        return sorted;
+    }
+
+    void window_server::snapshot_shape(std::vector<std::uint64_t> &shape) const {
+        service::server::snapshot_shape(shape);
+
+        shape.push_back(reinterpret_cast<std::uintptr_t>(screens));
+        shape.push_back(ws_global_mem_allocator != nullptr);
+
+        for (const auto client : sorted_clients()) {
+            shape.push_back(reinterpret_cast<std::uintptr_t>(client));
+            client->snapshot_shape(shape);
+        }
+    }
+
+    void window_server::snapshot_state(kernel::state_archive &ar) {
+        service::server::snapshot_state(ar);
+
+        // The timing thread walks the window tree while redrawing
+        std::vector<std::unique_lock<std::mutex>> guards;
+
+        for (epoc::screen *scr = screens; scr; scr = scr->next) {
+            guards.emplace_back(scr->screen_mutex);
+        }
+
+        // Object ids are not taken back: they tell a new object from one known to a snapshot
+        ar(key_capture_requests, focus_screen_, cursor_mode_, key_block_active, initial_repeat_delay_, next_repeat_delay_,
+            touch_shipper.grab_windows_, key_shipper.evts_, key_shipper.translator_, last_pointer_pos_, config_flags);
+
+        if (ws_global_mem_allocator) {
+            ws_global_mem_allocator->snapshot_state(ar);
+        }
+
+        if (ar.loading()) {
+            replaced_screen_states_.clear();
+        }
+
+        for (epoc::screen *scr = screens; scr; scr = scr->next) {
+            if (ar.loading()) {
+                replaced_screen_states_.push_back({ scr->crr_mode, scr->focus });
+            }
+
+            scr->snapshot_state(ar);
+        }
+
+        for (const auto client : sorted_clients()) {
+            client->snapshot_state(ar);
+        }
+    }
+
+    void window_server::on_snapshot_restored() {
+        drivers::graphics_driver *driver = get_graphics_driver();
+        anim_sched.forget_due_times();
+
+        std::size_t index = 0;
+
+        for (epoc::screen *scr = screens; scr; scr = scr->next) {
+            const replaced_screen_state replaced = replaced_screen_states_[index++];
+
+            scr->flags_ |= epoc::screen::FLAG_SERVER_REDRAW_PENDING | epoc::screen::FLAG_NEED_RECALC_VISIBLE;
+            scr->server_redraw_region_.make_empty();
+
+            if (replaced.mode != scr->crr_mode) {
+                scr->apply_restored_mode(driver, replaced.mode);
+            }
+
+            if (replaced.focus != scr->focus) {
+                scr->fire_focus_change_callbacks(epoc::focus_change_target);
+            }
+        }
+
+        if (!driver) {
+            return;
+        }
+
+        for (const auto client : sorted_clients()) {
+            client->on_snapshot_restored();
+        }
+
+        for (epoc::screen *scr = screens; scr; scr = scr->next) {
+            anim_sched.schedule(driver, scr, get_ntimer()->microseconds());
+
+            if ((scr->active_dsa_count_ > 0) || scr->direct_framebuffer_mapped) {
+                scr->direct_framebuffer.invalidate();
+                scr->present_framebuffer(driver, kern);
+            }
         }
     }
 }

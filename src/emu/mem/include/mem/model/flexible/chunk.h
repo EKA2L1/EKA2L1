@@ -67,6 +67,9 @@ namespace eka2l1::mem::flexible {
 
         void *host_base() override;
 
+        bool is_external() const override;
+        bool is_page_committed(const std::size_t page_index) override;
+
         const std::size_t committed() const override {
             return committed_;
         }

@@ -34,6 +34,8 @@ add_library(epockern
         include/kernel/sema.h
         include/kernel/session.h
         include/kernel/server.h
+        include/kernel/snapshot.h
+        include/kernel/state_archive.h
         include/kernel/thread.h
         include/kernel/timer_deadline.h
         include/kernel/timer.h
@@ -45,6 +47,7 @@ add_library(epockern
         src/legacy/mutex.cpp
         src/legacy/sema.cpp
         src/smp/avail.cpp
+        src/snapshot.cpp
         src/guomen_process.cpp
         src/btrace.cpp
         src/change_notifier.cpp

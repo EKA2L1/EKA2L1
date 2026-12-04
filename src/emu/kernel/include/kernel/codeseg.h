@@ -231,6 +231,9 @@ namespace eka2l1::kernel {
         void set_loading(const bool loading) { loading_ = loading; }
         int decrease_access_count() override;
 
+        void snapshot_state(state_archive &ar) override;
+        void snapshot_shape(std::vector<std::uint64_t> &shape) const override;
+
         /*! \brief Lookup for export.
         */
         address lookup(kernel::process *pr, const std::uint32_t ord);

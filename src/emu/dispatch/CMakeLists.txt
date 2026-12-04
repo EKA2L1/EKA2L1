@@ -37,6 +37,7 @@ set(GNUVG_SOURCES
 add_library(epocdispatch
         include/dispatch/libraries/egl/def.h
         include/dispatch/libraries/egl/egl.h
+        include/dispatch/libraries/egl/snapshot.h
         include/dispatch/libraries/gles_shared/consts.h
         include/dispatch/libraries/gles_shared/def.h
         include/dispatch/libraries/gles_shared/gles_shared.h
@@ -68,6 +69,7 @@ add_library(epocdispatch
         include/dispatch/video.h
         src/libraries/egl/def.cpp
         src/libraries/egl/egl.cpp
+        src/libraries/egl/snapshot.cpp
         src/libraries/gles_shared/gles_shared.cpp
         src/libraries/gles1/gles1.cpp
         src/libraries/gles1/shadergen.cpp

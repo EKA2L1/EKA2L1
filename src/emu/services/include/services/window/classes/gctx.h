@@ -95,6 +95,8 @@ namespace eka2l1::epoc {
         void submit_queue_commands(kernel::thread *rq);
         void on_command_batch_done(service::ipc_context &ctx) override;
 
+        void snapshot_state(kernel::state_archive &ar) override;
+
         enum class set_color_type {
             brush,
             pen

@@ -23,6 +23,7 @@
 
 #pragma once
 
+#include <kernel/state_archive.h>
 #include <services/window/common.h>
 #include <utils/reqsts.h>
 #include <utils/err.h>
@@ -110,6 +111,11 @@ namespace eka2l1::epoc {
          */
         void cancel_listener() {
             nof.complete(epoc::error_cancel);
+        }
+
+        void snapshot_state(kernel::state_archive &ar) {
+            const std::lock_guard<std::mutex> guard(lock_);
+            ar(q_, nof);
         }
 
         /*! \brief Cancel an already-queued event.

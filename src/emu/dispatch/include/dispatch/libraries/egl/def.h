@@ -31,12 +31,14 @@
 #include <common/container.h>
 
 #include <kernel/common.h>
+#include <kernel/state_archive.h>
 
 #include <cstdint>
 #include <functional>
 #include <memory>
 #include <map>
 #include <stack>
+#include <vector>
 
 namespace eka2l1 {
     namespace epoc {
@@ -566,7 +568,12 @@ namespace eka2l1::dispatch {
 
     struct egl_context;
 
+    // Never reused, unlike the address of a context or a surface
+    std::uint64_t next_egl_object_id();
+
     struct egl_surface : public epoc::canvas_observer {
+        const std::uint64_t unique_id_ = next_egl_object_id();
+
         drivers::handle handle_;
         std::shared_ptr<epoc::window_surface> presented_;
         egl_config config_;
@@ -593,11 +600,15 @@ namespace eka2l1::dispatch {
         void scale(egl_context *context, drivers::graphics_driver *drv);
         void on_window_size_changed(epoc::canvas_interface *obj) override;
         void on_window_destroyed(epoc::canvas_interface *obj) override;
+
+        void snapshot_state(kernel::state_archive &ar);
     };
 
     struct egl_controller;
 
     struct egl_context {
+        const std::uint64_t unique_id_ = next_egl_object_id();
+
         drivers::graphics_command_builder cmd_builder_;
 
         egl_surface *read_surface_;
@@ -623,12 +634,22 @@ namespace eka2l1::dispatch {
         // The current draw surface was reallocated at a new size (window resize or display rescale).
         virtual void on_draw_surface_resized(drivers::graphics_driver *driver) {}
         virtual void on_being_set_current() {}
+        virtual void snapshot_state(kernel::state_archive &ar);
+
+        // Textures only this context knows of. Loading the state gives the saved ones in the saved order, first.
+        virtual std::vector<drivers::handle *> snapshot_textures() { return {}; }
+        virtual void on_restored(egl_controller &controller, drivers::graphics_driver *driver) { init_context_state(); }
     };
 
     using egl_context_instance = std::unique_ptr<egl_context>;
     using egl_surface_instance = std::unique_ptr<egl_surface>;
+    class egl_snapshot;
+
     struct egl_controller {
     private:
+        std::vector<std::uint64_t> snapshot_shape() const;
+        bool apply_snapshot(egl_snapshot &snapshot);
+
         common::identity_container<egl_context_instance> contexts_;
         common::identity_container<egl_surface_instance> dsurfaces_;
 
@@ -679,5 +700,10 @@ namespace eka2l1::dispatch {
 
         void push_egl_error(kernel::uid thread_id, const std::uint32_t error);
         std::uint32_t pop_egl_error(kernel::uid thread_id);
+
+        // Null when a living thread uses a client API whose state can't be captured.
+        std::shared_ptr<egl_snapshot> capture_snapshot();
+        bool can_restore(const egl_snapshot &snapshot) const;
+        bool restore_snapshot(egl_snapshot &snapshot);
     };
 }

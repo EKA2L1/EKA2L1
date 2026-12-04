@@ -18,6 +18,7 @@
  * along with this program. If not, see <http://www.gnu.org/licenses/>.
  */
 
+#include <kernel/state_archive.h>
 #include <services/window/classes/plugins/sprite.h>
 #include <services/window/window.h>
 #include <services/window/op.h>
@@ -53,5 +54,10 @@ namespace eka2l1::epoc {
         : window_client_obj(client, scr)
         , position(pos)
         , attached_window(attached_window) {
+    }
+
+    void sprite::snapshot_state(kernel::state_archive &ar) {
+        window_client_obj::snapshot_state(ar);
+        ar(attached_window, position);
     }
 }

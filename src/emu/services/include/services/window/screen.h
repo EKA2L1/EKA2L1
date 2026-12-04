@@ -38,6 +38,7 @@
 namespace eka2l1 {
     namespace kernel {
         class chunk;
+        class state_archive;
     }
 
     namespace config {
@@ -288,6 +289,8 @@ namespace eka2l1::epoc {
          */
         void resize(drivers::graphics_driver *driver, const eka2l1::vec2 &new_size);
 
+        void discard_dsa_texture(drivers::graphics_driver *driver);
+
         void deinit(drivers::graphics_driver *driver);
         bool redraw(drivers::graphics_command_builder &builder, const bool need_bind);
 
@@ -356,6 +359,9 @@ namespace eka2l1::epoc {
         }
 
         void need_update_visible_regions(const bool value);
+
+        void snapshot_state(kernel::state_archive &ar);
+        void apply_restored_mode(drivers::graphics_driver *driver, const int old_mode);
 
         void ref_dsa_usage();
         void deref_dsa_usage();

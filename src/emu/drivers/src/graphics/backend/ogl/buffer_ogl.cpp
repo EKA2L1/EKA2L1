@@ -132,4 +132,39 @@ namespace eka2l1::drivers {
 
         unbind(driver);
     }
+
+    bool ogl_buffer::copy_from(graphics_driver *driver, buffer &source_base) {
+        ogl_buffer &source = static_cast<ogl_buffer &>(source_base);
+
+        if (&source == this) {
+            return true;
+        }
+
+        if (!source.buffer_) {
+            return false;
+        }
+
+        if (!buffer_) {
+            glGenBuffers(1, &buffer_);
+        }
+
+        usage_hint_gl_ = source.usage_hint_gl_;
+        size_ = source.size_;
+
+        GLint storage_size = 0;
+
+        glBindBuffer(GL_COPY_READ_BUFFER, source.buffer_);
+        glBindBuffer(GL_COPY_WRITE_BUFFER, buffer_);
+        glGetBufferParameteriv(GL_COPY_READ_BUFFER, GL_BUFFER_SIZE, &storage_size);
+        glBufferData(GL_COPY_WRITE_BUFFER, storage_size, nullptr, usage_hint_gl_);
+
+        if (storage_size) {
+            glCopyBufferSubData(GL_COPY_READ_BUFFER, GL_COPY_WRITE_BUFFER, 0, 0, storage_size);
+        }
+
+        glBindBuffer(GL_COPY_READ_BUFFER, 0);
+        glBindBuffer(GL_COPY_WRITE_BUFFER, 0);
+
+        return true;
+    }
 }

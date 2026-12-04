@@ -147,6 +147,11 @@ namespace eka2l1 {
                 eka2l1::ptr<message2> data);
             void cancel_async_lle();
 
+            void snapshot_state(kernel::state_archive &ar) override;
+
+            // Everything, the clock included, is back to the saved state by now.
+            virtual void on_snapshot_restored() {}
+
             void register_ipc_func(uint32_t ordinal, ipc_func func);
 
             virtual void process_accepted_msg();

@@ -18,6 +18,7 @@
  * along with this program. If not, see <http://www.gnu.org/licenses/>.
  */
 
+#include <kernel/state_archive.h>
 #include <services/fbs/fbs.h>
 #include <services/window/classes/bitmap.h>
 #include <services/window/classes/gctx.h>
@@ -1575,5 +1576,11 @@ namespace eka2l1::epoc {
     graphic_context::~graphic_context() {
         set_brush_pattern(nullptr);
         context_attach_link.deque();
+    }
+
+    void graphic_context::snapshot_state(kernel::state_archive &ar) {
+        window_client_obj::snapshot_state(ar);
+        ar(scr, attached_window, context_attach_link, text_font, recording, flushed, fill_mode, line_mode, drawing_mode,
+            brush_color, pen_color, brush_pattern, brush_origin, pen_size, origin, clipping_rect, clipping_region);
     }
 }

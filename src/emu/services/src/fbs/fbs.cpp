@@ -24,6 +24,7 @@
 #include <kernel/chunk.h>
 #include <kernel/kernel.h>
 #include <kernel/libmanager.h>
+#include <kernel/state_archive.h>
 #include <system/epoc.h>
 
 #include <services/fbs/fbs.h>
@@ -93,6 +94,11 @@ namespace eka2l1 {
         if (glyph_info_for_legacy_return_) {
             server<fbs_server>()->free_general_data(glyph_info_for_legacy_return_);
         }
+    }
+
+    void fbscli::snapshot_state(kernel::state_archive &ar) {
+        typical_session::snapshot_state(ar);
+        ar(connection_id_, dirty_nof_, support_dirty_bitmap, support_current_display_mode);
     }
 
     void fbscli::set_pixel_size_in_twips(service::ipc_context *ctx) {
@@ -557,6 +563,25 @@ namespace eka2l1 {
 
         if (large_chunk)
             kern->destroy(large_chunk);
+    }
+
+    void fbs_server::snapshot_state(kernel::state_archive &ar) {
+        typical_server::snapshot_state(ar);
+        font_obj_container.snapshot_state(ar);
+
+        ar(shared_bitmaps, rom_bitmaps_, pixel_size_in_twips, default_glyph_bitmap_type);
+
+        if (shared_chunk_allocator) {
+            shared_chunk_allocator->snapshot_state(ar);
+        }
+
+        if (large_chunk_allocator) {
+            large_chunk_allocator->snapshot_state(ar);
+        }
+
+        if (compressor) {
+            compressor->snapshot_state(ar);
+        }
     }
 
     drivers::graphics_driver *fbs_server::get_graphics_driver() {

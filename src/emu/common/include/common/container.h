@@ -126,6 +126,16 @@ namespace eka2l1::common {
             return true;
         }
 
+        // Entries past the new count are dropped without calling the freer
+        void resize(const std::size_t count) {
+            data_.resize(count);
+        }
+
+        // Free slots included
+        const std::vector<T> &entries() const {
+            return data_;
+        }
+
         T *get(const std::size_t elem_id) {
             if ((elem_id == 0) || (elem_id > data_.size())) {
                 return nullptr;

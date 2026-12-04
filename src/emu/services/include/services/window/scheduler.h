@@ -121,5 +121,8 @@ namespace eka2l1::epoc {
          * \param screen_number The number of the screen.
          */
         void unschedule(const int screen_number);
+
+        // Drop the updates due at times of a clock that has been set back.
+        void forget_due_times();
     };
 }

@@ -17,6 +17,7 @@
  * along with this program. If not, see <http://www.gnu.org/licenses/>.
  */
 
+#include <kernel/state_archive.h>
 #include <common/path_types.h>
 #include <services/fbs/fbs.h>
 #include <services/ui/skin/common.h>
@@ -307,5 +308,23 @@ namespace eka2l1 {
         }
 
         chunk_maintainer_->store_scalable_gfx(item_id, layout_info, bmp, msk);
+    }
+
+    void akn_skin_server_session::snapshot_state(kernel::state_archive &ar) {
+        service::typical_session::snapshot_state(ar);
+        ar(client_handler_, nof_info_, nof_list_, flags);
+    }
+
+    void akn_skin_server::snapshot_shape(std::vector<std::uint64_t> &shape) const {
+        service::typical_server::snapshot_shape(shape);
+        shape.push_back(chunk_maintainer_ != nullptr);
+    }
+
+    void akn_skin_server::snapshot_state(kernel::state_archive &ar) {
+        service::typical_server::snapshot_state(ar);
+
+        if (chunk_maintainer_) {
+            chunk_maintainer_->snapshot_state(ar);
+        }
     }
 }

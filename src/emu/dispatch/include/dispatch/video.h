@@ -109,6 +109,14 @@ namespace eka2l1::dispatch {
         eka2l1::vec2 frame_size() const;
         epoc::surface_id export_surface(epoc::surface_registry &registry);
 
+        const epoc::notify_info &done_notify() const {
+            return play_done_notify_;
+        }
+
+        void done_notify(const epoc::notify_info &info) {
+            play_done_notify_ = info;
+        }
+
         bool set_done_notify(epoc::notify_info &info);
         void cancel_done_notify();
         void on_play_done(const int sts);

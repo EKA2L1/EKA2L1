@@ -17,6 +17,7 @@
  * along with this program. If not, see <http://www.gnu.org/licenses/>.
  */
 
+#include <kernel/state_archive.h>
 #include <services/ui/skin/bitmap_store.h>
 
 #include <vector>
@@ -44,4 +45,7 @@ namespace eka2l1::epoc {
         bitmap_vector.shrink_to_fit();
     }
 
+    void akn_skin_bitmap_store::snapshot_state(kernel::state_archive &ar) {
+        ar(bitmap_vector);
+    }
 } // namespace eka2l1

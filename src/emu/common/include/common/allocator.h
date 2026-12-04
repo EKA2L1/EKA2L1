@@ -77,6 +77,12 @@ namespace eka2l1::common {
         virtual bool expand(std::size_t target) override {
             return false;
         }
+
+        template <typename A>
+        void snapshot_state(A &ar) {
+            const std::lock_guard<std::mutex> guard(lock);
+            ar(blocks, max_size);
+        }
     };
 
     struct bitmap_allocator {

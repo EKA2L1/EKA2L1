@@ -32,5 +32,6 @@ namespace eka2l1::kernel {
     public:
         explicit guomen_process(kernel_system *kern, memory_system *mem, const std::u16string &cmd_args);
         bool run() override;
+        void snapshot_state(state_archive &ar) override;
     };
 }

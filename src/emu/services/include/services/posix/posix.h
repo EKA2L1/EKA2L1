@@ -96,6 +96,8 @@ namespace eka2l1 {
     public:
         explicit posix_file_manager(io_system *io);
 
+        void snapshot_state(kernel::state_archive &ar);
+
         fid open(const guest_path &path, int mode, bool readable, bool writable, int &terrno);
         void close(const fid id, int &terrno);
         size_t seek(const fid id, const int off, const eka2l1::file_seek_mode whine, int &terrno);
@@ -140,6 +142,7 @@ namespace eka2l1 {
     public:
         posix_server(eka2l1::system *sys, process_ptr &associated_process,
             const guest_path &executable_path);
+        void snapshot_state(kernel::state_archive &ar) override;
         void update_executable_path(const guest_path &executable_path);
     };
 }

@@ -31,5 +31,7 @@ namespace eka2l1::epoc {
         void store_bitmap(fbsbitmap *bitmap);
         void remove_stored_bitmap(const std::uint32_t bmp_handle);
         void destroy_bitmaps();
+
+        void snapshot_state(kernel::state_archive &ar);
     };
 } // namespace eka2l1

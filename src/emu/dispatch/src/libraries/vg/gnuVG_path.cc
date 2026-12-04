@@ -174,6 +174,13 @@ namespace gnuVG {
             tessDeleteTess(tess);
     }
 
+	void Path::snapshot_state(eka2l1::kernel::state_archive &ar) {
+		ar(s_segments, s_coordinates, s_segment_start_offset_in_coords, dataType, scale, bias, capabilities);
+
+		if (ar.loading())
+			path_dirty = true;
+	}
+
 	void Path::vgClearPath(VGbitfield _capabilities) {
 		path_dirty = true;
 		s_segments.clear();

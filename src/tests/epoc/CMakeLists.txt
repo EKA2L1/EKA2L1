@@ -2,6 +2,7 @@ set(CORE_TEST_FILES
     ${CMAKE_CURRENT_SOURCE_DIR}/services/bluetooth/mdns.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/services/bluetooth/suspend.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/devices.cpp
+    ${CMAKE_CURRENT_SOURCE_DIR}/dispatch/medium_snapshot.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/dispatch/tone.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/drivers/command_list.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/drivers/audio.cpp
@@ -13,10 +14,13 @@ set(CORE_TEST_FILES
     ${CMAKE_CURRENT_SOURCE_DIR}/graphics/openvg.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/graphics/gles1.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/graphics/gles_queries.cpp
+    ${CMAKE_CURRENT_SOURCE_DIR}/graphics/egl_snapshot.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/mem.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/vfs.cpp
+    ${CMAKE_CURRENT_SOURCE_DIR}/vfs_journal.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/kernel/svc.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/kernel/scheduler.cpp
+    ${CMAKE_CURRENT_SOURCE_DIR}/kernel/snapshot.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/kernel/ipc_arg.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/kernel/timer.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/kernel/ntimer.cpp
@@ -51,6 +55,7 @@ set(CORE_TEST_FILES
     ${CMAKE_CURRENT_SOURCE_DIR}/services/window/protocol.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/services/window/keyboard.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/services/window/gctx.cpp
+    ${CMAKE_CURRENT_SOURCE_DIR}/services/window/gstore.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/services/window/visibility.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/services/centralrepo/crebinloader.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/services/domain/domain.cpp

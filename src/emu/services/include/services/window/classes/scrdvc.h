@@ -42,6 +42,8 @@ namespace eka2l1::epoc {
     public:
         bool execute_command(eka2l1::service::ipc_context &ctx, eka2l1::ws_cmd &cmd) override;
 
+        void snapshot_state(kernel::state_archive &ar) override;
+
         void set_screen_mode_and_rotation(eka2l1::service::ipc_context &ctx, eka2l1::ws_cmd &cmd);
         void set_screen_mode_and_rotation2(eka2l1::service::ipc_context &ctx, eka2l1::ws_cmd &cmd);
         void set_screen_mode(eka2l1::service::ipc_context &ctx, eka2l1::ws_cmd &cmd);

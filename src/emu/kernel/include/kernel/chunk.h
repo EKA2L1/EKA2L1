@@ -179,6 +179,12 @@ namespace eka2l1 {
             }
 
             void *host_base();
+
+            mem::mem_model_chunk *get_mem_model() {
+                return mmc_impl_;
+            }
+
+            void snapshot_shape(std::vector<std::uint64_t> &shape) const override;
         };
     }
 }

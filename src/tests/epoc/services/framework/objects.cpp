@@ -19,6 +19,7 @@
 
 #include <catch2/catch.hpp>
 
+#include <kernel/state_archive.h>
 #include <services/framework.h>
 
 using namespace eka2l1;
@@ -59,4 +60,24 @@ TEST_CASE("object_container_answers_only_for_ids_it_owns", "service_framework") 
     // end never existed. Neither may resolve to anything.
     REQUIRE(container.get<counted_object>(0) == nullptr);
     REQUIRE(container.get<counted_object>(second_id + 100) == nullptr);
+}
+
+TEST_CASE("object_container_brings_removed_objects_back", "[service_framework][snapshot]") {
+    service::normal_object_container container;
+    kernel::state_archive archive;
+
+    counted_object *kept = container.make_new<counted_object>();
+    const service::uid kept_id = kept->id;
+    container.snapshot_state(archive);
+
+    REQUIRE(container.remove(kept));
+    const service::uid extra_id = container.make_new<counted_object>()->id;
+
+    for (int i = 0; i < 2; i++) {
+        archive.start_loading();
+        container.snapshot_state(archive);
+        REQUIRE(container.get<counted_object>(kept_id) == kept);
+        REQUIRE(container.get<counted_object>(extra_id) == nullptr);
+        REQUIRE(container.remove(kept));
+    }
 }

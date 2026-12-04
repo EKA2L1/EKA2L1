@@ -97,6 +97,8 @@ namespace gnuVG {
 		virtual void vgGetParameteriv(VGint paramType, VGint count, VGint *values) override;
 
 		void free_resources(const GraphicState &state) override;
+		void snapshot_state(eka2l1::kernel::state_archive &ar) override;
+		eka2l1::drivers::handle *snapshot_texture() override;
 	};
 }
 

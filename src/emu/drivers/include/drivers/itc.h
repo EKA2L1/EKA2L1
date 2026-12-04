@@ -41,6 +41,7 @@
 #include <optional>
 #include <string>
 #include <utility>
+#include <vector>
 
 namespace eka2l1::drivers {
     struct command_list;
@@ -64,6 +65,28 @@ namespace eka2l1::drivers {
      */
 
     using graphics_driver_dialog_callback = std::function<void(const char *)>;
+
+    struct object_copy {
+        enum kind : std::uint32_t {
+            kind_texture,
+            kind_renderbuffer,
+            kind_buffer,
+            kind_bitmap
+        };
+
+        kind kind_;
+        drivers::handle source_;
+
+        // Zero to make a new object, whose handle is then stored here
+        drivers::handle dest_;
+    };
+
+    /**
+     * @brief Copy the whole content of many objects in a single round trip.
+     *
+     * @return True if every object was copied. Objects created on the way stay owned by the caller on failure.
+     */
+    bool copy_objects(graphics_driver *driver, std::vector<object_copy> &copies);
 
     /** \brief Create a new bitmap in the server size.
       *

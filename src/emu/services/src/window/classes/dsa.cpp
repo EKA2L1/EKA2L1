@@ -17,6 +17,7 @@
  * along with this program. If not, see <http://www.gnu.org/licenses/>.
  */
 
+#include <kernel/state_archive.h>
 #include <services/window/classes/dsa.h>
 #include <services/window/classes/winuser.h>
 #include <services/window/op.h>
@@ -314,5 +315,11 @@ namespace eka2l1::epoc {
         }
 
         return quit;
+    }
+
+    void dsa::snapshot_state(kernel::state_archive &ar) {
+        window_client_obj::snapshot_state(ar);
+        ar(scr, husband_, dsa_must_abort_queue_, dsa_complete_queue_, sync_thread_, sync_status_, dsa_must_stop_notify_,
+            operate_region_, state_);
     }
 }

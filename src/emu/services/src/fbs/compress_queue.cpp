@@ -38,7 +38,22 @@ namespace eka2l1 {
             return;
         }
 
-        queue_.push(bmp);
+        pending_.push_back(bmp);
+        wake();
+    }
+
+    void compress_queue::wake() {
+        wakeups_++;
+        queue_.push(true);
+    }
+
+    void compress_queue::snapshot_state(kernel::state_archive &ar) {
+        const std::lock_guard<std::mutex> guard(notify_mutex_);
+        ar(pending_, notifies_);
+
+        while (ar.loading() && (wakeups_ < pending_.size())) {
+            wake();
+        }
     }
 
     static epoc::bitmap_file_compression get_suitable_compression_method(fbsbitmap *bmp) {
@@ -238,10 +253,17 @@ namespace eka2l1 {
     void compress_queue::run() {
         kernel_system *kern = serv_->get_kernel_object_owner();
 
-        while (auto bmp = queue_.pop()) {
+        while (queue_.pop()) {
             // Locking the kernel, we are doing quite some jobs
             kernel_lock guard(kern);
-            actual_compress(bmp.value());
+            wakeups_--;
+
+            if (!pending_.empty()) {
+                fbsbitmap *bmp = pending_.front();
+                pending_.pop_front();
+
+                actual_compress(bmp);
+            }
         }
     }
 

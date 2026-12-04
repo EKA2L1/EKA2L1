@@ -84,6 +84,15 @@ namespace eka2l1::mem {
 
         virtual void *host_base() = 0;
 
+        /** \brief Whether the memory is provided by the host, and not backed by the chunk itself. */
+        virtual bool is_external() const = 0;
+        virtual bool is_page_committed(const std::size_t page_index) = 0;
+
+        std::size_t page_size() const;
+
+        /** \brief Set the bounds without committing or decommitting anything. Takes byte offsets. */
+        void set_bounds(const vm_address bottom, const vm_address top);
+
         /**
          * \brief Unmap the committed chunk region from the CPU.
          * 

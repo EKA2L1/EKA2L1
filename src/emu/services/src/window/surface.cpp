@@ -116,6 +116,11 @@ namespace eka2l1::epoc {
         return true;
     }
 
+    void window_surface::republish(const eka2l1::vec2 &size) {
+        size_ = size;
+        prepared_revision_ = ++revision_;
+    }
+
     drivers::handle window_surface::prepare(drivers::graphics_driver *driver, drivers::graphics_command_builder &builder) {
         auto pixels = take_pixels();
         if (!pixels) {

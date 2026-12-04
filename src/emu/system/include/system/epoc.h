@@ -28,6 +28,11 @@
 #include <mutex>
 #include <optional>
 #include <tuple>
+#include <vector>
+
+namespace eka2l1::kernel {
+    enum class snapshot_error;
+}
 
 namespace eka2l1 {
     class memory_system;
@@ -199,6 +204,33 @@ namespace eka2l1 {
 
         bool pause();
         bool unpause();
+
+        struct state_info {
+            std::uint64_t id;
+
+            // Seconds since the Unix epoch
+            std::int64_t save_time;
+
+            // RGBA8 picture of the screen, null when it could not be read
+            std::shared_ptr<const std::vector<std::uint8_t>> thumbnail;
+            int thumbnail_width = 0;
+            int thumbnail_height = 0;
+        };
+
+        static constexpr std::size_t DEFAULT_STATE_CAPACITY = 3;
+
+        // States of the current session, kept in memory. A save goes to the back of the queue and
+        // drops the oldest beyond the capacity. Not to be called from the thread running loop().
+        kernel::snapshot_error save_state();
+
+        // A successful load drops the states saved after it.
+        kernel::snapshot_error load_state(const std::uint64_t id);
+
+        // Oldest first. Can be called from any thread.
+        std::vector<state_info> list_states() const;
+
+        // Takes effect at the next save.
+        void set_state_capacity(const std::size_t capacity);
 
         bool set_device(const std::uint8_t idx);
         int install_package(host_path path, drive_number drv);

@@ -228,6 +228,29 @@ namespace eka2l1::kernel {
         , uid(kern->next_uid())
         , totals(0) {}
 
+    void object_ix::snapshot_state(state_archive &ar) {
+        // The table is large and mostly free, keep only the records in use
+        std::vector<std::pair<std::uint32_t, object_ix_record>> used;
+
+        if (!ar.loading()) {
+            for (std::uint32_t i = 0; i < objects.size(); i++) {
+                if (!objects[i].free) {
+                    used.emplace_back(i, objects[i]);
+                }
+            }
+        }
+
+        ar(used, next_instance, handles, totals);
+
+        if (ar.loading()) {
+            objects.fill(object_ix_record{});
+
+            for (const auto &[index, record] : used) {
+                objects[index] = record;
+            }
+        }
+    }
+
     void object_ix::do_state(common::chunkyseri &seri) {
         auto s = seri.section("ObjectIx", 1);
 

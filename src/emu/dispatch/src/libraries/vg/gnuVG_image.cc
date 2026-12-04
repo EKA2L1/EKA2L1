@@ -79,9 +79,17 @@ namespace gnuVG {
 		}
 	}
 
+	void Image::snapshot_state(eka2l1::kernel::state_archive &ar) {
+		context->snapshot_framebuffer(ar, *framebuffer);
+	}
+
+	eka2l1::drivers::handle *Image::snapshot_texture() {
+		return &framebuffer->color_buffer;
+	}
+
 	Image::~Image() {
 		while (!child_list.empty()) {
-			Image *child = E_LOFF(child_list.first(), Image, child_link);
+			Image *child = E_LOFF(child_list.first()->deque(), Image, child_link);
 			child->parent = nullptr;
 		}
 
@@ -137,7 +145,7 @@ namespace gnuVG {
 
 		while (beg != end) {
 			Image *child = E_LOFF(beg, Image, child_link);
-			if ((child->subset_info.original_subset_x == x) && (child->subset_info.original_subset_y == y) &&
+			if (context->is_registered(child) && (child->subset_info.original_subset_x == x) && (child->subset_info.original_subset_y == y) &&
 				(child->subset_info.subset_width == width) && (child->subset_info.subset_height == height)) {
 				return child->get_handle();
 			}

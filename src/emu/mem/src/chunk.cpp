@@ -36,6 +36,15 @@ namespace eka2l1::mem {
         return top_ << control_->page_size_bits_;
     }
 
+    std::size_t mem_model_chunk::page_size() const {
+        return control_->page_size();
+    }
+
+    void mem_model_chunk::set_bounds(const vm_address bottom, const vm_address top) {
+        bottom_ = bottom >> control_->page_size_bits_;
+        top_ = top >> control_->page_size_bits_;
+    }
+
     bool mem_model_chunk::adjust(const vm_address bottom, const vm_address top) {
         const std::size_t top_page_off = ((top + control_->page_size() - 1) >> control_->page_size_bits_);
         const std::size_t bottom_page_off = (bottom >> control_->page_size_bits_);
