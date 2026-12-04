@@ -14,6 +14,7 @@
 #include <chrono>
 #include <condition_variable>
 #include <exception>
+#include <functional>
 #include <memory>
 #include <mutex>
 #include <optional>
@@ -81,6 +82,9 @@
 #include <utils/system.h>
 #include <vfs/vfs.h>
 
+
+@implementation EKA2L1SaveState
+@end
 
 @implementation EKA2L1AppEntry
 @end
@@ -2580,6 +2584,85 @@ namespace eka2l1::ios {
     // Resume guest execution only after host devices have been restored, so
     // guest stream start/stop calls cannot race the AudioUnit restart above.
     _state->paused = false;
+}
+
+- (EKA2L1StateResult)performStateOperation:(const std::function<eka2l1::kernel::snapshot_error(eka2l1::system *)> &)operation {
+    if (!_state || !_state->symsys) {
+        return EKA2L1StateResultNotReady;
+    }
+    std::lock_guard<std::recursive_mutex> session_lock(_state->session_mutex);
+    if (!_state->mounted) {
+        return EKA2L1StateResultNotReady;
+    }
+    auto loop_lock = eka2l1::ios::pause_loop_and_lock(_state.get());
+    const eka2l1::kernel::snapshot_error err = operation(_state->symsys.get());
+    _state->mounted = true;
+
+    switch (err) {
+    case eka2l1::kernel::snapshot_error::none:
+        return EKA2L1StateResultSuccess;
+    case eka2l1::kernel::snapshot_error::not_paused:
+    case eka2l1::kernel::snapshot_error::busy:
+        return EKA2L1StateResultBusy;
+    case eka2l1::kernel::snapshot_error::stale:
+        return EKA2L1StateResultEmpty;
+    case eka2l1::kernel::snapshot_error::objects_changed:
+        return EKA2L1StateResultObjectsChanged;
+    case eka2l1::kernel::snapshot_error::unsupported:
+        return EKA2L1StateResultUnsupported;
+    }
+}
+
+// Off the main thread for the same reason as launchAppWithUID:completion:.
+- (void)runStateOperation:(std::function<eka2l1::kernel::snapshot_error(eka2l1::system *)>)operation
+               completion:(void (^)(EKA2L1StateResult))completion {
+    dispatch_async(eka2l1::ios::emulator_control_queue(), ^{
+        const EKA2L1StateResult result = [self performStateOperation:operation];
+        dispatch_async(dispatch_get_main_queue(), ^{
+            completion(result);
+        });
+    });
+}
+
+- (void)saveStateWithCompletion:(void (^)(EKA2L1StateResult))completion {
+    [self runStateOperation:[](eka2l1::system *sys) { return sys->save_state(); } completion:completion];
+}
+
+- (void)loadStateWithIdentifier:(uint64_t)identifier completion:(void (^)(EKA2L1StateResult))completion {
+    [self runStateOperation:[identifier](eka2l1::system *sys) { return sys->load_state(identifier); }
+                 completion:completion];
+}
+
+- (NSArray<EKA2L1SaveState *> *)saveStates {
+    NSMutableArray<EKA2L1SaveState *> *states = [NSMutableArray array];
+    if (!_state || !_state->symsys) {
+        return states;
+    }
+    for (const eka2l1::system::state_info &info : _state->symsys->list_states()) {
+        EKA2L1SaveState *state = [EKA2L1SaveState new];
+        state.identifier = info.id;
+        state.date = [NSDate dateWithTimeIntervalSince1970:static_cast<NSTimeInterval>(info.save_time)];
+        if (info.thumbnail) {
+            // The provider keeps the pixels alive through a copy of the shared pointer
+            auto *pixels = new std::shared_ptr<const std::vector<std::uint8_t>>(info.thumbnail);
+            CGDataProviderRef provider = CGDataProviderCreateWithData(pixels, (*pixels)->data(), (*pixels)->size(),
+                [](void *context, const void *, size_t) {
+                    delete static_cast<std::shared_ptr<const std::vector<std::uint8_t>> *>(context);
+                });
+            CGColorSpaceRef space = CGColorSpaceCreateDeviceRGB();
+            CGImageRef image = CGImageCreate(info.thumbnail_width, info.thumbnail_height, 8, 32,
+                info.thumbnail_width * 4, space, kCGImageAlphaNoneSkipLast | kCGBitmapByteOrderDefault,
+                provider, nullptr, false, kCGRenderingIntentDefault);
+            if (image) {
+                state.thumbnail = [UIImage imageWithCGImage:image];
+                CGImageRelease(image);
+            }
+            CGColorSpaceRelease(space);
+            CGDataProviderRelease(provider);
+        }
+        [states addObject:state];
+    }
+    return states;
 }
 
 // Call with session_mutex held; the kernel and midman belong to that session.

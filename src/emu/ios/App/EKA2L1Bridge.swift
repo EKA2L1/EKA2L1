@@ -64,6 +64,8 @@ extension Notification.Name {
     static let eka2l1AppListInvalidated = Notification.Name("eka2l1AppListInvalidated")
     // Posted by the bridge whenever a guest screen changes mode; userInfo["mode"] is the new mode.
     static let eka2l1GuestScreenModeChanged = Notification.Name("eka2l1GuestScreenModeChanged")
+    // A key bound to a save state was pressed; userInfo["scan"] is one of the HostScan values.
+    static let eka2l1StateHotkey = Notification.Name("eka2l1StateHotkey")
 }
 
 @MainActor
@@ -276,6 +278,23 @@ final class EKA2L1Bridge {
 
     func resume() {
         emulator.resume()
+    }
+
+    func saveState() async -> EKA2L1StateResult {
+        await withCheckedContinuation { continuation in
+            emulator.saveState { continuation.resume(returning: $0) }
+        }
+    }
+
+    func loadState(_ identifier: UInt64) async -> EKA2L1StateResult {
+        await withCheckedContinuation { continuation in
+            emulator.loadState(withIdentifier: identifier) { continuation.resume(returning: $0) }
+        }
+    }
+
+    // Oldest first.
+    func saveStates() -> [EKA2L1SaveState] {
+        emulator.saveStates()
     }
 
     func suspendNetworking() {

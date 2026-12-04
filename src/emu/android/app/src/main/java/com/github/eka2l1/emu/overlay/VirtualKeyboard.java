@@ -58,6 +58,11 @@ public class VirtualKeyboard implements Overlay, Runnable {
         void layoutChanged(VirtualKeyboard vk);
     }
 
+    // Keys that act on the emulator instead of the guest, run when released over the key.
+    public interface HostKeyListener {
+        void hostKeyReleased(int keyCode);
+    }
+
     protected class VirtualKey {
 
         private RectF rect;
@@ -94,6 +99,10 @@ public class VirtualKeyboard implements Overlay, Runnable {
 
         int getSecondKeyCode() {
             return secondKeyCode;
+        }
+
+        boolean isHostKey() {
+            return Keycode.isHostKey(keyCode);
         }
 
         void setSelected(boolean flag) {
@@ -185,7 +194,7 @@ public class VirtualKeyboard implements Overlay, Runnable {
         }
     }
 
-    private static final int KEYBOARD_SIZE = 55;
+    private static final int KEYBOARD_SIZE = 57;
     static final int SCREEN = -1;
 
     static final int KEY_NUM1 = 0;
@@ -218,9 +227,12 @@ public class VirtualKeyboard implements Overlay, Runnable {
     static final int KEY_EDIT = 27;
     static final int KEY_A = 28;
     static final int KEY_SPACE = KEY_A + 26;
+    static final int KEY_SAVE_STATE = KEY_SPACE + 1;
+    static final int KEY_LOAD_STATE = KEY_SPACE + 2;
 
-    // Keys from here on are the letter keys, listed apart from the phone keys.
+    // The letter keys, listed apart from the phone keys.
     private static final int LETTER_KEYS_START = KEY_A;
+    private static final int LETTER_KEYS_END = KEY_SPACE + 1;
     private static final String[] LETTER_ROWS = {"QWERTYUIOP", "ASDFGHJKL", "ZXCVBNM"};
     private static final int SPACE_KEY_COLUMNS = 4;
 
@@ -299,6 +311,8 @@ public class VirtualKeyboard implements Overlay, Runnable {
                     KEY_CALL,
                     KEY_END,
                     KEY_EDIT,
+                    KEY_SAVE_STATE,
+                    KEY_LOAD_STATE,
             },
             {
                     KEY_NUM1,
@@ -317,7 +331,7 @@ public class VirtualKeyboard implements Overlay, Runnable {
             {
                     KEY_FIRE
             },
-            new int[KEYBOARD_SIZE - LETTER_KEYS_START]
+            new int[LETTER_KEYS_END - LETTER_KEYS_START]
     };
 
     private View overlayView;
@@ -351,6 +365,7 @@ public class VirtualKeyboard implements Overlay, Runnable {
     private VirtualKey[] associatedKeys;
 
     protected LayoutListener listener;
+    private HostKeyListener hostKeyListener;
 
     private Paint drawPaint = new Paint();
     private Paint fillPaint = new Paint();
@@ -412,7 +427,11 @@ public class VirtualKeyboard implements Overlay, Runnable {
         }
         keypad[KEY_SPACE] = new VirtualKey(Keycode.KEY_SPACE, context.getString(R.string.virtual_key_space));
         keypad[KEY_SPACE].setIcon(AppCompatResources.getDrawable(context, R.drawable.ic_vk_space), 0);
-        for (int i = LETTER_KEYS_START; i < KEYBOARD_SIZE; i++) {
+        keypad[KEY_SAVE_STATE] = new VirtualKey(Keycode.HOST_SAVE_STATE, context.getString(R.string.save_state));
+        keypad[KEY_SAVE_STATE].setIcon(AppCompatResources.getDrawable(context, R.drawable.ic_vk_save_state), 0);
+        keypad[KEY_LOAD_STATE] = new VirtualKey(Keycode.HOST_LOAD_STATE, context.getString(R.string.load_state));
+        keypad[KEY_LOAD_STATE].setIcon(AppCompatResources.getDrawable(context, R.drawable.ic_vk_load_state), 0);
+        for (int i = LETTER_KEYS_START; i < LETTER_KEYS_END; i++) {
             keyScaleGroups[SCALE_LETTERS][i - LETTER_KEYS_START] = i;
         }
 
@@ -595,7 +614,16 @@ public class VirtualKeyboard implements Overlay, Runnable {
         keypad[KEY_END].setVisible(false);
         setSnap(KEY_EDIT, KEY_CALL, RectSnap.EXT_NORTH);
         keypad[KEY_EDIT].setVisible(false);
+        resetHostKeys(KEY_EDIT, RectSnap.EXT_NORTH, KEY_SAVE_STATE, RectSnap.EXT_EAST);
         resetLetterKeys();
+    }
+
+    // Off by default.
+    protected void resetHostKeys(int saveAnchor, int saveSnap, int loadAnchor, int loadSnap) {
+        setSnap(KEY_SAVE_STATE, saveAnchor, saveSnap);
+        setSnap(KEY_LOAD_STATE, loadAnchor, loadSnap);
+        keypad[KEY_SAVE_STATE].setVisible(false);
+        keypad[KEY_LOAD_STATE].setVisible(false);
     }
 
     private static int letterKey(char letter) {
@@ -624,7 +652,7 @@ public class VirtualKeyboard implements Overlay, Runnable {
             }
         }
         setSnap(KEY_SPACE, letterKey('V'), RectSnap.EXT_SOUTH);
-        for (int i = LETTER_KEYS_START; i < KEYBOARD_SIZE; i++) {
+        for (int i = LETTER_KEYS_START; i < LETTER_KEYS_END; i++) {
             keypad[i].setVisible(false);
         }
     }
@@ -751,13 +779,18 @@ public class VirtualKeyboard implements Overlay, Runnable {
         keypad[KEY_DIAL].setVisible(false);
     }
 
-    // The phone keys in the order they are listed, which leaves the retired key out.
+    private static final int PHONE_KEY_COUNT = LETTER_KEYS_START - 1 + KEYBOARD_SIZE - LETTER_KEYS_END;
+
+    // The phone keys in the order they are listed, which leaves the retired key and the letter keys out.
     private static int phoneKey(int id) {
+        if (id >= LETTER_KEYS_START - 1) {
+            return id - (LETTER_KEYS_START - 1) + LETTER_KEYS_END;
+        }
         return id < KEY_DIAL ? id : id + 1;
     }
 
     public String[] getKeyNames() {
-        String[] names = new String[LETTER_KEYS_START - 1];
+        String[] names = new String[PHONE_KEY_COUNT];
         for (int i = 0; i < names.length; i++) {
             names[i] = keypad[phoneKey(i)].getLabel();
         }
@@ -765,7 +798,7 @@ public class VirtualKeyboard implements Overlay, Runnable {
     }
 
     public boolean[] getKeyVisibility() {
-        boolean[] states = new boolean[LETTER_KEYS_START - 1];
+        boolean[] states = new boolean[PHONE_KEY_COUNT];
         for (int i = 0; i < states.length; i++) {
             states[i] = !keypad[phoneKey(i)].isVisible();
         }
@@ -777,7 +810,7 @@ public class VirtualKeyboard implements Overlay, Runnable {
     }
 
     public String[] getLetterKeyNames() {
-        String[] names = new String[KEYBOARD_SIZE - LETTER_KEYS_START];
+        String[] names = new String[LETTER_KEYS_END - LETTER_KEYS_START];
         for (int i = 0; i < names.length; i++) {
             names[i] = keypad[LETTER_KEYS_START + i].getLabel();
         }
@@ -785,7 +818,7 @@ public class VirtualKeyboard implements Overlay, Runnable {
     }
 
     public boolean[] getLetterKeysShown() {
-        boolean[] states = new boolean[KEYBOARD_SIZE - LETTER_KEYS_START];
+        boolean[] states = new boolean[LETTER_KEYS_END - LETTER_KEYS_START];
         for (int i = 0; i < states.length; i++) {
             states[i] = keypad[LETTER_KEYS_START + i].isVisible();
         }
@@ -810,13 +843,24 @@ public class VirtualKeyboard implements Overlay, Runnable {
         this.listener = listener;
     }
 
+    public void setHostKeyListener(HostKeyListener listener) {
+        hostKeyListener = listener;
+    }
+
+    private static void sendKey(VirtualKey key, int state) {
+        if (key.isHostKey()) {
+            return;
+        }
+        Emulator.pressKey(key.getKeyCode(), state);
+        if (key.getSecondKeyCode() != 0) {
+            Emulator.pressKey(key.getSecondKeyCode(), state);
+        }
+    }
+
     protected void releaseKey(VirtualKey key) {
         for (int i = 0; i < associatedKeys.length; i++) {
             if (associatedKeys[i] == key) {
-                Emulator.pressKey(key.getKeyCode(), 1);
-                if (key.getSecondKeyCode() != 0) {
-                    Emulator.pressKey(key.getSecondKeyCode(), 1);
-                }
+                sendKey(key, 1);
                 associatedKeys[i] = null;
             }
         }
@@ -1012,10 +1056,7 @@ public class VirtualKeyboard implements Overlay, Runnable {
                         vibrate();
                         associatedKeys[pointer] = aKeypad;
                         aKeypad.setSelected(true);
-                        Emulator.pressKey(associatedKeys[pointer].getKeyCode(), 0);
-                        if (associatedKeys[pointer].getSecondKeyCode() != 0) {
-                            Emulator.pressKey(associatedKeys[pointer].getSecondKeyCode(), 0);
-                        }
+                        sendKey(associatedKeys[pointer], 0);
                         repaint();
                         return true;
                     }
@@ -1068,10 +1109,7 @@ public class VirtualKeyboard implements Overlay, Runnable {
                 if (associatedKeys[pointer] == null) {
                     return pointerPressed(pointer, x, y);
                 } else if (!associatedKeys[pointer].contains(x, y)) {
-                    Emulator.pressKey(associatedKeys[pointer].getKeyCode(), 1);
-                    if (associatedKeys[pointer].getSecondKeyCode() != 0) {
-                        Emulator.pressKey(associatedKeys[pointer].getSecondKeyCode(), 1);
-                    }
+                    sendKey(associatedKeys[pointer], 1);
                     associatedKeys[pointer].setSelected(false);
                     associatedKeys[pointer] = null;
                     repaint();
@@ -1145,9 +1183,9 @@ public class VirtualKeyboard implements Overlay, Runnable {
                 return checkPointerHandled(x, y);
             }
             if (associatedKeys[pointer] != null) {
-                Emulator.pressKey(associatedKeys[pointer].getKeyCode(), 1);
-                if (associatedKeys[pointer].getSecondKeyCode() != 0) {
-                    Emulator.pressKey(associatedKeys[pointer].getSecondKeyCode(), 1);
+                sendKey(associatedKeys[pointer], 1);
+                if (associatedKeys[pointer].isHostKey() && hostKeyListener != null) {
+                    hostKeyListener.hostKeyReleased(associatedKeys[pointer].getKeyCode());
                 }
                 associatedKeys[pointer].setSelected(false);
                 associatedKeys[pointer] = null;

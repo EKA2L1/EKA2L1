@@ -53,8 +53,11 @@
 
 #include <QColorDialog>
 #include <QFileDialog>
+#include <QFormLayout>
+#include <QGroupBox>
 #include <QInputDialog>
 #include <QKeyEvent>
+#include <QKeySequenceEdit>
 #include <QMessageBox>
 #include <QSettings>
 #include <QtConcurrent/QtConcurrent>
@@ -279,6 +282,8 @@ settings_dialog::settings_dialog(QWidget *parent, eka2l1::system *sys, eka2l1::d
     ui_->emulator_display_bg_opacity_val_slider->setValue(clamped_opacity);
     ui_->emulator_display_bg_opacity_val_label->setText(QString("%1").arg(clamped_opacity));
     ui_->emulator_display_bg_image_path_line_edit->setText(QString::fromStdString(configuration_.background_image.utf8()));
+
+    setup_state_shortcut_editors();
 
     QSettings settings;
     ui_->interface_status_bar_checkbox->setChecked(settings.value(STATUS_BAR_HIDDEN_SETTING_NAME, false).toBool());
@@ -778,6 +783,34 @@ QString settings_dialog::key_bind_entry_to_string(eka2l1::config::keybind &bind)
     }
 
     return "?";
+}
+
+void settings_dialog::setup_state_shortcut_editors() {
+    QGroupBox *box = new QGroupBox(tr("Save states"), ui_->control_widget);
+    QFormLayout *form = new QFormLayout(box);
+    QSettings settings;
+
+    const auto add_editor = [&](const QString &label, const char *setting, const char *default_shortcut) {
+        QKeySequenceEdit *editor = new QKeySequenceEdit(QKeySequence(settings.value(setting, default_shortcut).toString()), box);
+
+        connect(editor, &QKeySequenceEdit::editingFinished, this, [this, editor, setting]() {
+            // Only the first key of a sequence is kept, as a shortcut fires on one key
+            const QKeySequence sequence = editor->keySequence();
+            const QKeySequence shortcut = sequence.isEmpty() ? QKeySequence() : QKeySequence(sequence[0]);
+            editor->setKeySequence(shortcut);
+
+            QSettings settings;
+            settings.setValue(setting, shortcut.toString(QKeySequence::PortableText));
+            emit state_shortcuts_changed();
+        });
+
+        form->addRow(label, editor);
+    };
+
+    add_editor(tr("Save state"), SAVE_STATE_SHORTCUT_SETTING, SAVE_STATE_DEFAULT_SHORTCUT);
+    add_editor(tr("Load latest state"), LOAD_LATEST_STATE_SHORTCUT_SETTING, LOAD_LATEST_STATE_DEFAULT_SHORTCUT);
+
+    ui_->verticalLayout_25->addWidget(box);
 }
 
 bool settings_dialog::eventFilter(QObject *obj, QEvent *event) {

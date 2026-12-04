@@ -100,6 +100,10 @@ extension Notification.Name {
 /// | `PUT /v1/files` | `?path=`, raw body | Creates parent directories |
 /// | `DELETE /v1/files` | `?path=`, `&recursive=1` | |
 /// | `POST /v1/emulator/pause` / `resume` | | |
+/// | `GET /v1/emulator/states` | | `{"states": [{"id", "time"}]}`, oldest first, in memory, gone with the session |
+/// | `GET /v1/emulator/states/{id}/thumbnail` | | PNG |
+/// | `POST /v1/emulator/save-state` | | `{"id"}`. Drops the oldest beyond three states |
+/// | `POST /v1/emulator/load-state` | `{"id"?}` | The latest by default. Drops the states saved after it |
 /// | `GET /v1/jobs`, `GET /v1/jobs/{id}` | | The last 50 jobs |
 ///
 /// ## File paths
@@ -339,6 +343,10 @@ private final class DebugControlServer {
             id = key[2]
             key[2] = "*"
         }
+        if key.count == 4, key[0] == "emulator", key[1] == "states" {
+            id = key[2]
+            key[2] = "*"
+        }
         switch request.method + " " + key.joined(separator: "/") {
         case "GET capabilities":
             return json(["platform": "ios", "hostScreenshot": true, "accelerometer": true])
@@ -458,12 +466,53 @@ private final class DebugControlServer {
             EKA2L1Bridge.shared.resume()
             return json(["paused": false])
 
+        case "GET emulator/states":
+            return json(["states": EKA2L1Bridge.shared.saveStates().map {
+                ["id": $0.identifier, "time": Int64($0.date.timeIntervalSince1970)]
+            }])
+        case "GET emulator/states/*/thumbnail":
+            guard let state = EKA2L1Bridge.shared.saveStates().first(where: { String($0.identifier) == id }) else {
+                throw APIError.notFound("no such state")
+            }
+            guard let data = state.thumbnail?.pngData() else { throw APIError.notFound("the state has no thumbnail") }
+            return HTTPResponse(status: 200, contentType: "image/png", body: data)
+        case "POST emulator/save-state":
+            try checkState(await EKA2L1Bridge.shared.saveState())
+            return json(["id": EKA2L1Bridge.shared.saveStates().last?.identifier ?? 0])
+        case "POST emulator/load-state":
+            let identifier: UInt64
+            if body["id"] != nil {
+                guard let id = UInt64(exactly: try intField(body, "id")) else {
+                    throw APIError.badRequest("`id` must not be negative")
+                }
+                identifier = id
+            } else if let latest = EKA2L1Bridge.shared.saveStates().last {
+                identifier = latest.identifier
+            } else {
+                throw APIError.failed("state_failed", "stale")
+            }
+            try checkState(await EKA2L1Bridge.shared.loadState(identifier))
+            return json(["id": identifier])
+
         default:
             throw APIError.notFound("no route for \(request.method) /v1/\(path.joined(separator: "/")); see GET /v1")
         }
     }
 
     // MARK: Helpers
+
+    private func checkState(_ result: EKA2L1StateResult) throws {
+        let reason: String
+        switch result {
+        case .success: return
+        case .notReady: reason = "not ready"
+        case .busy: reason = "busy"
+        case .empty: reason = "stale"
+        case .objectsChanged: reason = "objects changed"
+        default: reason = "unsupported"
+        }
+        throw APIError.failed("state_failed", reason)
+    }
 
     private func parseBody(_ request: HTTPRequest) throws -> JSON {
         guard !request.body.isEmpty, request.path.last != "files" else { return [:] }

@@ -129,6 +129,9 @@
     <addaction name="action_pause"/>
     <addaction name="action_restart"/>
     <addaction name="separator"/>
+    <addaction name="action_save_state"/>
+    <addaction name="action_load_latest_state"/>
+    <addaction name="action_load_state"/>
     <addaction name="separator"/>
     <addaction name="action_launch_process"/>
    </widget>
@@ -160,6 +163,21 @@
    <addaction name="menu_help"/>
   </widget>
   <widget class="QStatusBar" name="status_bar"/>
+  <action name="action_save_state">
+   <property name="text">
+    <string>Save state</string>
+   </property>
+  </action>
+  <action name="action_load_latest_state">
+   <property name="text">
+    <string>Load latest state</string>
+   </property>
+  </action>
+  <action name="action_load_state">
+   <property name="text">
+    <string>Load state...</string>
+   </property>
+  </action>
   <action name="action_about">
    <property name="text">
     <string>About</string>

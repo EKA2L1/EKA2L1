@@ -33,6 +33,9 @@
 #include <qt/settings_dialog.h>
 #include <qt/update_dialog.h>
 #include <qt/update_notice_dialog.h>
+#include <kernel/snapshot.h>
+#include <QDateTime>
+#include <QLocale>
 #include <qt/launch_process_dialog.h>
 #include <qt/state.h>
 #include <qt/utils.h>
@@ -68,6 +71,8 @@
 #include <j2me/applist.h>
 
 #include <QCheckBox>
+#include <QDialog>
+#include <QDialogButtonBox>
 #include <QDragEnterEvent>
 #include <QDropEvent>
 #include <QEventLoop>
@@ -75,12 +80,19 @@
 #include <QFileSystemWatcher>
 #include <QFuture>
 #include <QFutureWatcher>
+#include <QImage>
 #include <QInputDialog>
+#include <QKeySequence>
+#include <QLabel>
+#include <QListWidget>
 #include <QMessageBox>
 #include <QProgressDialog>
 #include <QSettings>
 #include <QLineEdit>
 #include <QThreadPool>
+#include <QVBoxLayout>
+
+#include <optional>
 #include <QtConcurrent/QtConcurrent>
 
 #include <stb_image.h>
@@ -114,7 +126,7 @@ static constexpr const char *STRETCH_DISPLAY_SETTING = "stretchDisplay";
 // single-core host the global pool has exactly one thread, so this is not a race -- it
 // happens every time a multi-language package is installed.
 template <typename Func>
-static auto run_off_gui_thread(Func &&func) -> decltype(func()) {
+static auto run_off_gui_thread(Func &&func, const QEventLoop::ProcessEventsFlags flags = QEventLoop::AllEvents) -> decltype(func()) {
     using result_type = decltype(func());
 
     QThreadPool pool;
@@ -131,7 +143,7 @@ static auto run_off_gui_thread(Func &&func) -> decltype(func()) {
     // No events are processed between this check and exec(), so a completion landing in
     // the gap stays queued and still quits the loop.
     if (!future.isFinished()) {
-        loop.exec();
+        loop.exec(flags);
     }
 
     return future.result();
@@ -372,6 +384,7 @@ main_window::main_window(QApplication &application, QWidget *parent, eka2l1::des
     ui_->action_restart->setEnabled(false);
 
     addAction(ui_->action_fullscreen);
+    setup_state_actions();
 
     refresh_current_device_label();
     make_default_binding_profile();
@@ -621,6 +634,7 @@ void main_window::on_settings_triggered() {
         connect(settings_dialog_.data(), &settings_dialog::relaunch, this, &main_window::on_relaunch_request);
         connect(settings_dialog_.data(), &settings_dialog::restart, this, &main_window::on_device_set_requested);
         connect(settings_dialog_.data(), &settings_dialog::theme_change_request, this, &main_window::on_theme_change_requested);
+        connect(settings_dialog_.data(), &settings_dialog::state_shortcuts_changed, this, &main_window::apply_state_shortcuts);
         connect(settings_dialog_.data(), &settings_dialog::minimum_display_size_change, this, &main_window::force_update_display_minimum_size);
         connect(settings_dialog_.data(), &settings_dialog::active_app_setting_changed, this, &main_window::on_app_setting_changed, Qt::DirectConnection);
         connect(settings_dialog_.data(), &settings_dialog::window_title_setting_changed, this, &main_window::on_window_title_setting_changed);
@@ -719,6 +733,7 @@ void main_window::on_device_set_requested(const int index) {
     ui_->action_pause->setEnabled(false);
     ui_->action_restart->setEnabled(false);
     ui_->action_pause->setChecked(false);
+    refresh_state_actions();
 
     setup_app_list(true);
 }
@@ -741,6 +756,132 @@ void main_window::on_pause_toggled(bool checked) {
         emulator_state_.should_emu_pause = false;
         emulator_state_.pause_event.set();
     }
+}
+
+void main_window::setup_state_actions() {
+    connect(ui_->action_save_state, &QAction::triggered, this, [this]() {
+        run_state_operation([](eka2l1::system *system) { return system->save_state(); }, tr("State saved"));
+    });
+
+    connect(ui_->action_load_latest_state, &QAction::triggered, this, &main_window::on_load_latest_state_triggered);
+    connect(ui_->action_load_state, &QAction::triggered, this, &main_window::on_load_state_triggered);
+
+    // Shortcuts of a hidden menu bar do not fire
+    addAction(ui_->action_save_state);
+    addAction(ui_->action_load_latest_state);
+
+    apply_state_shortcuts();
+    refresh_state_actions();
+}
+
+void main_window::apply_state_shortcuts() {
+    QSettings settings;
+    ui_->action_save_state->setShortcut(QKeySequence(settings.value(SAVE_STATE_SHORTCUT_SETTING, SAVE_STATE_DEFAULT_SHORTCUT).toString()));
+    ui_->action_load_latest_state->setShortcut(QKeySequence(settings.value(LOAD_LATEST_STATE_SHORTCUT_SETTING, LOAD_LATEST_STATE_DEFAULT_SHORTCUT).toString()));
+}
+
+void main_window::refresh_state_actions() {
+    const bool running = emulator_state_.symsys && ui_->action_restart->isEnabled();
+
+    ui_->action_save_state->setEnabled(running);
+    ui_->action_load_latest_state->setEnabled(running);
+    ui_->action_load_state->setEnabled(running);
+}
+
+void main_window::run_state_operation(const std::function<eka2l1::kernel::snapshot_error(eka2l1::system *)> &operation, const QString &success_message) {
+    // Input waits, so that nothing can tear the session down meanwhile
+    const eka2l1::kernel::snapshot_error err = run_off_gui_thread([this, &operation]() {
+        return operation(emulator_state_.symsys.get());
+    }, QEventLoop::ExcludeUserInputEvents);
+
+    refresh_state_actions();
+
+    QString message;
+
+    switch (err) {
+    case eka2l1::kernel::snapshot_error::none:
+        ui_->status_bar->showMessage(success_message, 3000);
+        return;
+
+    case eka2l1::kernel::snapshot_error::stale:
+        message = tr("There is no state to load.");
+        break;
+
+    case eka2l1::kernel::snapshot_error::objects_changed:
+        message = tr("This state can't be loaded now: the game has opened or closed windows since. Return to the screen you saved on and try again.");
+        break;
+
+    case eka2l1::kernel::snapshot_error::unsupported:
+        message = tr("The state of this game can't be saved or loaded.");
+        break;
+
+    default:
+        message = tr("The game is busy. Try again in a moment.");
+        break;
+    }
+
+    QMessageBox::warning(this, tr("Save states"), message);
+}
+
+void main_window::on_load_latest_state_triggered() {
+    const std::vector<eka2l1::system::state_info> states = emulator_state_.symsys->list_states();
+
+    if (states.empty()) {
+        QMessageBox::warning(this, tr("Save states"), tr("There is no state to load."));
+        return;
+    }
+
+    const std::uint64_t id = states.back().id;
+    run_state_operation([id](eka2l1::system *system) { return system->load_state(id); }, tr("State loaded"));
+}
+
+void main_window::on_load_state_triggered() {
+    const std::vector<eka2l1::system::state_info> states = emulator_state_.symsys->list_states();
+
+    QDialog dialog(this);
+    dialog.setWindowTitle(tr("Load state"));
+    dialog.resize(360, 460);
+
+    QVBoxLayout *layout = new QVBoxLayout(&dialog);
+    std::optional<std::uint64_t> chosen;
+
+    if (states.empty()) {
+        layout->addWidget(new QLabel(tr("No states have been saved in this session yet."), &dialog));
+    } else {
+        QListWidget *list = new QListWidget(&dialog);
+        list->setIconSize(QSize(160, 120));
+        list->setSpacing(4);
+
+        for (auto state = states.rbegin(); state != states.rend(); state++) {
+            const QDateTime time = QDateTime::fromSecsSinceEpoch(state->save_time);
+            QListWidgetItem *item = new QListWidgetItem(time.time().toString(QStringLiteral("HH:mm:ss")), list);
+            item->setData(Qt::UserRole, QVariant::fromValue<qulonglong>(state->id));
+
+            if (state->thumbnail) {
+                const QImage image(state->thumbnail->data(), state->thumbnail_width, state->thumbnail_height,
+                    state->thumbnail_width * 4, QImage::Format_RGBA8888);
+                item->setIcon(QIcon(QPixmap::fromImage(image.scaled(list->iconSize(), Qt::KeepAspectRatio, Qt::SmoothTransformation))));
+            }
+        }
+
+        connect(list, &QListWidget::itemClicked, &dialog, [&](QListWidgetItem *item) {
+            chosen = item->data(Qt::UserRole).toULongLong();
+            dialog.accept();
+        });
+
+        layout->addWidget(list);
+    }
+
+    QDialogButtonBox *buttons = new QDialogButtonBox(QDialogButtonBox::Cancel, &dialog);
+    connect(buttons, &QDialogButtonBox::rejected, &dialog, &QDialog::reject);
+    layout->addWidget(buttons);
+
+    if ((dialog.exec() != QDialog::Accepted) || !chosen) {
+        return;
+    }
+
+    const std::uint64_t id = chosen.value();
+    run_state_operation([id](eka2l1::system *system) { return system->load_state(id); }, tr("State loaded"));
 }
 
 void main_window::on_relaunch_request() {
@@ -1131,6 +1272,7 @@ void main_window::switch_to_game_display_mode() {
 
     ui_->action_pause->setEnabled(true);
     ui_->action_restart->setEnabled(true);
+    refresh_state_actions();
     ui_->action_rotate_drop_menu->setEnabled(true);
 
     before_margins_ = ui_->layout_centralwidget->contentsMargins();

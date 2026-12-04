@@ -27,6 +27,14 @@ enum Scan {
     static let space: UInt32 = 0x05    // std_key_space
 }
 
+// Bindable like a guest key, but never sent to the guest.
+enum HostScan {
+    static let saveState: UInt32 = 0xFFFF_0001
+    static let loadState: UInt32 = 0xFFFF_0002
+
+    static let all = saveState...loadState
+}
+
 // Digit, the phone-style letters under it, and the raw scan code. Shared by
 // every numeric pad so they all stay identical.
 let keypadDigits: [(label: String, sub: String, scan: UInt32)] = [
@@ -294,6 +302,34 @@ struct EditKey: View {
     var body: some View {
         CapKey(scan: Scan.edit, symbol: "pencil", size: size)
             .accessibilityLabel(Text("key.edit"))
+    }
+}
+
+// Host actions rather than guest keys, so they act on release like a button.
+struct StateKey: View {
+    enum Kind {
+        case save, load
+    }
+
+    let kind: Kind
+    var size: CGSize = CGSize(width: 58, height: 38)
+    let action: () -> Void
+
+    var body: some View {
+        Button(action: action) {
+            Image(systemName: kind == .save ? "bookmark" : "clock.arrow.circlepath")
+                .font(.system(size: 16, weight: .semibold))
+                .foregroundStyle(.white)
+                .frame(width: size.width, height: size.height)
+        }
+        .buttonStyle(KeyCapButtonStyle())
+        .accessibilityLabel(Text(kind == .save ? "state.save" : "state.load"))
+    }
+}
+
+private struct KeyCapButtonStyle: ButtonStyle {
+    func makeBody(configuration: Configuration) -> some View {
+        configuration.label.keyCap(pressed: configuration.isPressed)
     }
 }
 
