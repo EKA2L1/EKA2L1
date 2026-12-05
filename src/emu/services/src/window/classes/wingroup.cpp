@@ -18,6 +18,7 @@
  * along with this program. If not, see <http://www.gnu.org/licenses/>.
  */
 
+#include <kernel/state_archive.h>
 #include <services/window/classes/scrdvc.h>
 #include <services/window/classes/wingroup.h>
 #include <services/window/classes/winuser.h>
@@ -343,5 +344,14 @@ namespace eka2l1::epoc {
         }
 
         return need_free;
+    }
+
+    void window_group::snapshot_state(kernel::state_archive &ar) {
+        window::snapshot_state(ar);
+        ar(name, msg_datas, screen_change_event_handle, client_device_pointer);
+
+        if (top) {
+            top->snapshot_state(ar);
+        }
     }
 }

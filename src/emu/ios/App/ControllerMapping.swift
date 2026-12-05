@@ -239,7 +239,14 @@ enum GuestKeys {
         GuestKey(scan: Scan.hash, name: "#"),
     ]
 
-    static let all: [GuestKey] = directions + actions + digits
+    static let saveStates: [GuestKey] = [
+        GuestKey(scan: HostScan.saveState, name: String(localized: "state.save"),
+                 symbol: "bookmark"),
+        GuestKey(scan: HostScan.loadState, name: String(localized: "state.quickLoad"),
+                 symbol: "clock.arrow.circlepath"),
+    ]
+
+    static let all: [GuestKey] = directions + actions + digits + saveStates
 }
 
 // MARK: - Connected peripherals
@@ -435,6 +442,8 @@ enum PeripheralMappingStore {
         KeyboardKey.token(forUsage: 0x3B): Scan.rightSoft,  // F2
         KeyboardKey.token(forUsage: 0x3C): Scan.call,       // F3
         KeyboardKey.token(forUsage: 0x3D): Scan.end,        // F4
+        KeyboardKey.token(forUsage: 0x3E): HostScan.saveState,  // F5
+        KeyboardKey.token(forUsage: 0x41): HostScan.loadState,  // F8
         KeyboardKey.token(forUsage: 0x2A): Scan.clear,      // Delete/Backspace
         KeyboardKey.token(forUsage: 0xE1): Scan.edit,     // Left Shift
         KeyboardKey.token(forUsage: 0x1E): 0x31, KeyboardKey.token(forUsage: 0x1F): 0x32,
@@ -707,6 +716,9 @@ struct KeyMappingView: View {
             }
             Section("controllerMapping.numbers") {
                 ForEach(GuestKeys.digits, content: row)
+            }
+            Section("state.menu") {
+                ForEach(GuestKeys.saveStates, content: row)
             }
             Section {
                 Button("controllerMapping.reset", role: .destructive) {

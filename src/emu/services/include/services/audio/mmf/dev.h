@@ -115,6 +115,7 @@ namespace eka2l1 {
         ~mmf_dev_server_session() override;
 
         void fetch(service::ipc_context *ctx) override;
+        void snapshot_state(kernel::state_archive &ar) override;
 
         void init0(service::ipc_context *ctx, bool uses_event_queue);
         void init3(service::ipc_context *ctx, bool uses_event_queue);

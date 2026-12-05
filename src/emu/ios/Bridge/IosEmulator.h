@@ -10,6 +10,7 @@
 #import <Foundation/Foundation.h>
 
 @class GCController;
+@class UIImage;
 #import <QuartzCore/CAEAGLLayer.h>
 
 NS_ASSUME_NONNULL_BEGIN
@@ -36,6 +37,21 @@ NS_ASSUME_NONNULL_BEGIN
 @property(nonatomic, assign) NSInteger result;
 @property(nonatomic, copy) NSString *gameName;
 @end
+
+@interface EKA2L1SaveState : NSObject
+@property(nonatomic, assign) uint64_t identifier;
+@property(nonatomic, strong) NSDate *date;
+@property(nonatomic, strong, nullable) UIImage *thumbnail;
+@end
+
+typedef NS_ENUM(NSInteger, EKA2L1StateResult) {
+    EKA2L1StateResultSuccess = 0,
+    EKA2L1StateResultNotReady,
+    EKA2L1StateResultBusy,
+    EKA2L1StateResultEmpty,
+    EKA2L1StateResultObjectsChanged,
+    EKA2L1StateResultUnsupported,
+};
 
 // Outcome of mounting a memory-card / game-card dump on drive E.
 typedef NS_ENUM(NSInteger, EKA2L1MountResult) {
@@ -276,6 +292,13 @@ typedef NS_ENUM(NSInteger, EKA2L1InstallResult) {
 
 - (void)pause;
 - (void)resume;
+
+// Both complete on the main queue.
+- (void)saveStateWithCompletion:(void (^)(EKA2L1StateResult result))completion;
+- (void)loadStateWithIdentifier:(uint64_t)identifier
+                     completion:(void (^)(EKA2L1StateResult result))completion;
+// Oldest first.
+- (NSArray<EKA2L1SaveState *> *)saveStates;
 
 // Sockets do not survive the process being suspended, so the app reports a real
 // background transition (not a passing .inactive) around rebuilding them.

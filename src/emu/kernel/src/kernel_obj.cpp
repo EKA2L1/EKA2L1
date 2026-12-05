@@ -19,6 +19,7 @@
  */
 #include <kernel/kernel.h>
 #include <kernel/kernel_obj.h>
+#include <kernel/state_archive.h>
 
 #include <common/chunkyseri.h>
 #include <common/log.h>
@@ -55,6 +56,10 @@ namespace eka2l1 {
             seri.absorb(obj_type);
             seri.absorb(access);
             seri.absorb(access_count);
+        }
+
+        void kernel_obj::snapshot_state(state_archive &ar) {
+            ar(obj_name, owner, access, access_count);
         }
 
         void kernel_obj::full_name(std::string &name_will_full) {

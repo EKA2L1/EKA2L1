@@ -19,10 +19,13 @@
 
 #include <common/log.h>
 #include <config/config.h>
+#include <kernel/state_archive.h>
 #include <system/epoc.h>
 
 #include <services/framework.h>
 #include <services/utils.h>
+
+#include <iterator>
 
 namespace eka2l1::service {
     normal_object_container::~normal_object_container() {
@@ -32,6 +35,80 @@ namespace eka2l1::service {
     void normal_object_container::clear() {
         const std::lock_guard<std::recursive_mutex> guard(obj_lock);
         objs.clear();
+        retained_.clear();
+        snapshots_.clear();
+    }
+
+    bool normal_object_container::held_by_snapshot(const uid id) const {
+        return std::any_of(snapshots_.begin(), snapshots_.end(), [id](const auto &weak) {
+            const auto ids = weak.lock();
+            return ids && std::binary_search(ids->begin(), ids->end(), id);
+        });
+    }
+
+    void normal_object_container::purge_retained() {
+        snapshots_.erase(std::remove_if(snapshots_.begin(), snapshots_.end(), [](const auto &weak) {
+            return weak.expired();
+        }), snapshots_.end());
+
+        retained_.erase(std::remove_if(retained_.begin(), retained_.end(), [this](const auto &kept) {
+            return !held_by_snapshot(kept->id);
+        }), retained_.end());
+    }
+
+    void normal_object_container::snapshot_state(kernel::state_archive &ar) {
+        const std::lock_guard<std::recursive_mutex> guard(obj_lock);
+
+        std::shared_ptr<const id_list> ids;
+        std::vector<ref_count_object_heap_ptr> dropped;
+
+        if (!ar.loading()) {
+            id_list current;
+
+            for (const auto &obj : objs) {
+                current.push_back(obj->id);
+            }
+
+            ids = std::make_shared<const id_list>(std::move(current));
+            purge_retained();
+            snapshots_.push_back(ids);
+        }
+
+        ar(ids);
+
+        if (ar.loading()) {
+            std::vector<ref_count_object_heap_ptr> pool = std::move(objs);
+            objs.clear();
+
+            for (auto &obj : pool) {
+                if (!std::binary_search(ids->begin(), ids->end(), obj->id)) {
+                    obj->on_discard();
+                }
+            }
+
+            std::move(retained_.begin(), retained_.end(), std::back_inserter(pool));
+            retained_.clear();
+
+            for (auto &obj : pool) {
+                if (std::binary_search(ids->begin(), ids->end(), obj->id)) {
+                    objs.push_back(std::move(obj));
+                } else if (held_by_snapshot(obj->id)) {
+                    retained_.push_back(std::move(obj));
+                } else {
+                    dropped.push_back(std::move(obj));
+                }
+            }
+
+            std::sort(objs.begin(), objs.end(), [](const auto &lhs, const auto &rhs) {
+                return lhs->id < rhs->id;
+            });
+        }
+
+        // The id counter keeps going: another snapshot may hold the later ids
+        for (auto &obj : objs) {
+            ar(obj->count, obj->name);
+            obj->snapshot_state(ar);
+        }
     }
 
     bool normal_object_container::remove(epoc::ref_count_object *obj) {
@@ -51,6 +128,16 @@ namespace eka2l1::service {
         ref_count_object_heap_ptr moved = std::move(*res);
 
         objs.erase(res);
+
+        if (!snapshots_.empty()) {
+            purge_retained();
+
+            if (held_by_snapshot(moved->id)) {
+                moved->on_retire();
+                retained_.push_back(std::move(moved));
+            }
+        }
+
         moved.reset();
 
         return true;
@@ -81,6 +168,40 @@ namespace eka2l1::service {
         kernel_system *kern = ctx->sys->get_kernel_system();
         std::optional<epoc::version> ver = get_server_version(kern, ctx);
         return ver;
+    }
+
+    void typical_server::snapshot_state(kernel::state_archive &ar) {
+        server::snapshot_state(ar);
+        obj_con.snapshot_state(ar);
+
+        std::vector<kernel::uid> ids;
+
+        for (const auto &[id, ss] : sessions) {
+            ids.push_back(id);
+        }
+
+        std::sort(ids.begin(), ids.end());
+
+        for (const kernel::uid id : ids) {
+            sessions[id]->snapshot_state(ar);
+        }
+    }
+
+    void typical_server::snapshot_shape(std::vector<std::uint64_t> &shape) const {
+        server::snapshot_shape(shape);
+
+        const std::size_t begin = shape.size();
+
+        for (const auto &[id, ss] : sessions) {
+            shape.push_back(id);
+        }
+
+        std::sort(shape.begin() + begin, shape.end());
+    }
+
+    void typical_session::snapshot_state(kernel::state_archive &ar) {
+        obj_table_.snapshot_state(ar);
+        ar(ver_);
     }
 
     void typical_server::process_accepted_msg() {

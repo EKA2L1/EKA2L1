@@ -20,6 +20,7 @@
 #include <common/path_types.h>
 #include <jni.h>
 #include <string>
+#include <array>
 #include <filesystem>
 
 #include <android/state.h>
@@ -34,6 +35,7 @@
 #include <drivers/camera/camera_collection.h>
 #include <drivers/camera/backend/android/camera_collection_android.h>
 #include <drivers/graphics/graphics.h>
+#include <kernel/snapshot.h>
 #include <drivers/location/backend/android/location_android.h>
 
 #include <common/android/jniutils.h>
@@ -611,6 +613,65 @@ Java_com_github_eka2l1_emu_Emulator_saveScreenshotTo(JNIEnv *env, jclass clazz, 
     env->ReleaseStringUTFChars(file_path, cstr);
 
     return state->launcher->save_screenshot_to(file_path_std);
+}
+
+static jint run_state_operation(const std::function<eka2l1::kernel::snapshot_error(eka2l1::system *)> &operation) {
+    auto control_guard = lock_debug_control();
+    eka2l1::kernel::snapshot_error err = eka2l1::kernel::snapshot_error::busy;
+
+    // A paused graphics thread could not answer
+    if (s_surf && !state->should_graphics_pause) {
+        err = operation(state->symsys.get());
+    }
+
+    return static_cast<jint>(err);
+}
+
+extern "C"
+JNIEXPORT jint JNICALL
+Java_com_github_eka2l1_emu_Emulator_saveState(JNIEnv *env, jclass clazz) {
+    return run_state_operation([](eka2l1::system *system) { return system->save_state(); });
+}
+
+extern "C"
+JNIEXPORT jint JNICALL
+Java_com_github_eka2l1_emu_Emulator_loadState(JNIEnv *env, jclass clazz, jlong id) {
+    return run_state_operation([id](eka2l1::system *system) { return system->load_state(static_cast<std::uint64_t>(id)); });
+}
+
+extern "C"
+JNIEXPORT jlongArray JNICALL
+Java_com_github_eka2l1_emu_Emulator_getSaveStates(JNIEnv *env, jclass clazz) {
+    std::vector<jlong> values;
+
+    for (const eka2l1::system::state_info &info : state->symsys->list_states()) {
+        values.push_back(static_cast<jlong>(info.id));
+        values.push_back(info.save_time);
+    }
+
+    jlongArray result = env->NewLongArray(static_cast<jsize>(values.size()));
+    env->SetLongArrayRegion(result, 0, static_cast<jsize>(values.size()), values.data());
+    return result;
+}
+
+extern "C"
+JNIEXPORT jbyteArray JNICALL
+Java_com_github_eka2l1_emu_Emulator_getSaveStateThumbnail(JNIEnv *env, jclass clazz, jlong id, jintArray size) {
+    for (const eka2l1::system::state_info &info : state->symsys->list_states()) {
+        if ((info.id != static_cast<std::uint64_t>(id)) || !info.thumbnail) {
+            continue;
+        }
+
+        const jint dimensions[2] = { info.thumbnail_width, info.thumbnail_height };
+        env->SetIntArrayRegion(size, 0, 2, dimensions);
+
+        jbyteArray result = env->NewByteArray(static_cast<jsize>(info.thumbnail->size()));
+        env->SetByteArrayRegion(result, 0, static_cast<jsize>(info.thumbnail->size()),
+            reinterpret_cast<const jbyte *>(info.thumbnail->data()));
+        return result;
+    }
+
+    return nullptr;
 }
 
 extern "C"

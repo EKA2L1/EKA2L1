@@ -21,8 +21,11 @@
 #pragma once
 
 #include <common/queue.h>
+#include <kernel/state_archive.h>
 #include <utils/reqsts.h>
 
+#include <atomic>
+#include <deque>
 #include <mutex>
 
 namespace eka2l1 {
@@ -35,11 +38,17 @@ namespace eka2l1 {
      * This queue runs on separate thread.
      */
     class compress_queue {
-        request_queue<fbsbitmap *> queue_;
+        // Bitmaps to compress, guarded by the kernel lock. The queue only carries wake-ups for them.
+        std::deque<fbsbitmap *> pending_;
+        request_queue<bool> queue_;
+        std::atomic<std::size_t> wakeups_{ 0 };
+
         fbs_server *serv_;
 
         std::vector<epoc::notify_info> notifies_;
         std::mutex notify_mutex_;
+
+        void wake();
 
     public:
         explicit compress_queue(fbs_server *serv);
@@ -74,6 +83,8 @@ namespace eka2l1 {
          * \brief Run the compression queue.
          */
         void run();
+
+        void snapshot_state(kernel::state_archive &ar);
 
         /**
          * \brief Abort the compression run.

@@ -43,6 +43,8 @@ namespace eka2l1::kernel::legacy {
         explicit sync_object_base(kernel_system *kern, const std::string name, std::int32_t init_count,
             kernel::access_type access = access_type::local_access);
 
+        void snapshot_state(state_archive &ar) override;
+
         std::int32_t count() const {
             return count_;
         }

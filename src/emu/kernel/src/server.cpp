@@ -162,6 +162,11 @@ namespace eka2l1::service {
         accept(pending_msg, true);
     }
 
+    void server::snapshot_state(kernel::state_archive &ar) {
+        kernel_obj::snapshot_state(ar);
+        ar(sessions, delivered_msgs, request_status, request_data, owner_thread, request_own_thread);
+    }
+
     void server::cancel_async_lle() {
         if (!request_own_thread) {
             return;

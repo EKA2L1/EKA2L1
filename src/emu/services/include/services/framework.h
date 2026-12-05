@@ -32,6 +32,7 @@
 #include <memory>
 #include <mutex>
 #include <unordered_map>
+#include <vector>
 
 namespace eka2l1::service {
     using uid = std::uint32_t;
@@ -41,6 +42,15 @@ namespace eka2l1::service {
         std::vector<ref_count_object_heap_ptr> objs;
         std::recursive_mutex obj_lock;
         std::atomic<uid> uid_counter{ 1 };
+
+        using id_list = std::vector<uid>;
+
+        // Ids each live snapshot refers to, and the removed objects kept for them
+        std::vector<std::weak_ptr<const id_list>> snapshots_;
+        std::vector<ref_count_object_heap_ptr> retained_;
+
+        bool held_by_snapshot(const uid id) const;
+        void purge_retained();
 
     public:
         ~normal_object_container() override;
@@ -86,6 +96,8 @@ namespace eka2l1::service {
         }
 
         bool remove(epoc::ref_count_object *obj) override;
+
+        void snapshot_state(kernel::state_archive &ar);
     };
 
     class typical_session;
@@ -168,6 +180,9 @@ namespace eka2l1::service {
         void disconnect(service::ipc_context &ctx) override;
         void disconnect_impl(service::session *ss);
 
+        void snapshot_state(kernel::state_archive &ar) override;
+        void snapshot_shape(std::vector<std::uint64_t> &shape) const override;
+
         int destroy() override {
             clear_all_sessions();
             return server::destroy();
@@ -206,5 +221,7 @@ namespace eka2l1::service {
         }
 
         virtual void fetch(service::ipc_context *ctx) = 0;
+
+        virtual void snapshot_state(kernel::state_archive &ar);
     };
 }

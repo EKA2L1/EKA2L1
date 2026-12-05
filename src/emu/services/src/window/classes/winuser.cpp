@@ -18,6 +18,7 @@
  * along with this program. If not, see <http://www.gnu.org/licenses/>.
  */
 
+#include <kernel/state_archive.h>
 #include <services/window/classes/dsa.h>
 #include <services/window/classes/gctx.h>
 #include <services/window/classes/scrdvc.h>
@@ -2320,5 +2321,43 @@ namespace eka2l1::epoc {
         }
 
         return false;
+    }
+
+    void canvas_base::snapshot_state(kernel::state_archive &ar) {
+        const eka2l1::vec2 old_size = abs_rect.size;
+
+        window::snapshot_state(ar);
+        ar(dmode, win_type, pos, abs_rect, clear_color_enable, surface_transparent_, attached_contexts, clear_color, filter,
+            cursor_pos, visible_region, shape_region, shadow_height, pointer_capture_priority_, max_pointer_buffer_,
+            pointer_buffer_, last_draw_, last_fps_sync_, fps_count_, directs_, last_clip_command_, background_surface_,
+            direct_surface_);
+
+        snapshot_segment(ar, pending_segment_);
+
+        if (ar.loading() && (abs_rect.size != old_size)) {
+            resize_needed = true;
+
+            for (auto ob : observers_) {
+                ob->on_window_size_changed(this);
+            }
+        }
+    }
+
+    void bitmap_backed_canvas::snapshot_state(kernel::state_archive &ar) {
+        canvas_base::snapshot_state(ar);
+        ar(bitmap_);
+    }
+
+    void bitmap_backed_canvas::on_snapshot_restored() {
+        if (driver_win_id) {
+            sync_from_bitmap();
+        }
+    }
+
+    void redraw_msg_canvas::snapshot_state(kernel::state_archive &ar) {
+        canvas_base::snapshot_state(ar);
+        ar(redraw_region, background_region, redraw_rect_curr, pending_commands_before_redraw_);
+
+        redraw_segments_.snapshot_state(ar);
     }
 }

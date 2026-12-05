@@ -239,6 +239,19 @@ namespace eka2l1::mem {
         }
     }
 
+    bool multiple_mem_model_chunk::is_page_committed(const std::size_t page_index) {
+        const vm_address mapping_offset = (base_ & control_->chunk_mask_)
+            + static_cast<vm_address>(page_index << control_->page_size_bits_);
+        const std::uint32_t ptid = page_tabs_[mapping_offset >> control_->chunk_shift_];
+
+        if (ptid == 0xFFFFFFFF) {
+            return false;
+        }
+
+        const page_table *pt = control_->get_page_table_by_id(ptid);
+        return pt->pages_[(mapping_offset >> control_->page_index_shift_) & control_->page_index_mask_].host_addr != nullptr;
+    }
+
     std::int32_t multiple_mem_model_chunk::allocate(const std::size_t size) {
         if (!page_bma_) {
             return -1;

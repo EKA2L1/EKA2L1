@@ -85,6 +85,7 @@ namespace gnuVG {
 		virtual void vgGetParameteriv(VGint paramType, VGint count, VGint *values);
 
 		virtual void vgPaintPattern(std::shared_ptr<Image> pattern);
+		void snapshot_state(eka2l1::kernel::state_archive &ar) override;
 	};
 }
 

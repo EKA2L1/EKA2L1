@@ -37,5 +37,7 @@ namespace eka2l1::kernel {
 
         void on_timeout(std::uint64_t userdata, int late);
         void cancel_wait(thread *thr);
+
+        void snapshot_state(state_archive &ar) override;
     };
 }

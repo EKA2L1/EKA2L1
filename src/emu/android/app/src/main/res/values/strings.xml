@@ -27,6 +27,15 @@
     <string name="delete_device_title">Delete device?</string>
     <string name="delete_device_message">This device\'s data will be deleted along with it. The app will restart to finish.</string>
     <string name="save_log">Save log</string>
+    <string name="save_state">Save state</string>
+    <string name="load_state">Load state</string>
+    <string name="state_saved">State saved</string>
+    <string name="state_loaded">State loaded</string>
+    <string name="state_list_empty">No states have been saved in this session yet.</string>
+    <string name="state_error_empty">There is no state to load.</string>
+    <string name="state_error_objects_changed">This state can\'t be loaded now: the game has opened or closed windows since. Return to the screen you saved on and try again.</string>
+    <string name="state_error_unsupported">The state of this game can\'t be saved or loaded.</string>
+    <string name="state_error_busy">The game is busy. Try again in a moment.</string>
     <string name="take_screenshot">Take screenshot</string>
     <string name="screenshot">Screenshot</string>
     <string name="take_screenshot_success">Screenshot saved to %s!</string>

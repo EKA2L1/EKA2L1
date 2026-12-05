@@ -73,6 +73,9 @@ namespace eka2l1::drivers {
             = 0;
         virtual texture_data_type get_data_type() const = 0;
 
+        // Takes over the images and sampling parameters of another texture, keeping its own identity.
+        virtual bool copy_from(graphics_driver *driver, texture &source) = 0;
+
         drawable_type get_drawable_type() const override {
             return DRAWABLE_TYPE_TEXTURE;
         }
@@ -81,6 +84,7 @@ namespace eka2l1::drivers {
     class renderbuffer: public drawable {
     public:
         virtual bool create(graphics_driver *driver, const vec2 &size, const texture_format format) = 0;
+        virtual bool copy_from(graphics_driver *driver, renderbuffer &source) = 0;
         virtual ~renderbuffer() = default;
 
         int get_total_dimensions() const override {

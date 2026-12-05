@@ -72,6 +72,8 @@ namespace eka2l1 {
         explicit akn_skin_server_session(service::typical_server *svr, kernel::uid client_ss_uid, epoc::version client_version);
         ~akn_skin_server_session() override {}
 
+        void snapshot_state(kernel::state_archive &ar) override;
+
         void fetch(service::ipc_context *ctx) override;
     };
 
@@ -97,6 +99,9 @@ namespace eka2l1 {
 
     public:
         explicit akn_skin_server(eka2l1::system *sys);
+
+        void snapshot_state(kernel::state_archive &ar) override;
+        void snapshot_shape(std::vector<std::uint64_t> &shape) const override;
 
         int is_icon_configured(const epoc::uid app_uid);
 

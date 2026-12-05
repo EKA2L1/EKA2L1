@@ -25,6 +25,8 @@
 
 #include <dispatch/libraries/vg/consts.h>
 #include <dispatch/libraries/vg/gnuVG_error.hh>
+#include <drivers/graphics/common.h>
+#include <kernel/state_archive.h>
 
 namespace gnuVG {
 	class Context;
@@ -74,6 +76,9 @@ namespace gnuVG {
 		virtual void vgGetParameteriv(VGint paramType, VGint count, VGint *values) = 0;
 
 		virtual void free_resources(const GraphicState &state) {}
+
+		virtual void snapshot_state(eka2l1::kernel::state_archive &ar) {}
+		virtual eka2l1::drivers::handle *snapshot_texture() { return nullptr; }
 	};
 }
 

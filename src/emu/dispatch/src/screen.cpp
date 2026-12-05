@@ -36,7 +36,7 @@ namespace eka2l1::dispatch {
     void screen_post_transferer::construct(ntimer *timing) {
         vsync_notify_event_ = timing->register_event("VSyncNotifyEvent", [this](const std::uint64_t data, const int cycles_late) {
             this->complete_notify(data);
-        });
+        }, true);
 
         timing_ = timing;
     }
@@ -94,6 +94,16 @@ namespace eka2l1::dispatch {
             ite->second.complete(epoc::error_cancel);
             vsync_notifies_.erase(ite);
         }
+    }
+
+    std::map<std::uint64_t, epoc::notify_info> screen_post_transferer::vsync_notifies() {
+        const std::lock_guard<std::mutex> guard(lock_);
+        return vsync_notifies_;
+    }
+
+    void screen_post_transferer::vsync_notifies(const std::map<std::uint64_t, epoc::notify_info> &notifies) {
+        const std::lock_guard<std::mutex> guard(lock_);
+        vsync_notifies_ = notifies;
     }
 
     void screen_post_transferer::destroy(drivers::graphics_driver *drv) {

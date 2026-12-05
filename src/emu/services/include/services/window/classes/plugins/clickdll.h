@@ -34,5 +34,7 @@ namespace eka2l1::epoc {
         bool loaded;
 
         bool execute_command(service::ipc_context &context, ws_cmd &cmd) override;
+
+        void snapshot_state(kernel::state_archive &ar) override;
     };
 }

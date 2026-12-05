@@ -30,6 +30,11 @@ namespace eka2l1::kernel::legacy {
         obj_type = kernel::object_type::mutex;
     }
 
+    void mutex::snapshot_state(state_archive &ar) {
+        sync_object_base::snapshot_state(ar);
+        ar(holding_, hold_count_);
+    }
+
     void mutex::wait() {
         kernel::thread *crr_thread = kern->crr_thread();
         if (!holding_) {

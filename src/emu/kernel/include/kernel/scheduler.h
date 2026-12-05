@@ -43,6 +43,7 @@ namespace eka2l1 {
     namespace kernel {
         class thread;
         class process;
+        class state_archive;
     }
 
     struct thread_comparator {
@@ -96,6 +97,11 @@ namespace eka2l1 {
             bool dewait(kernel::thread *thr);
             void unschedule(kernel::thread *thr);
             bool stop(kernel::thread *thr);
+
+            void snapshot_state(state_archive &ar);
+
+            void save_current_context();
+            void reload_current_context();
 
             bool should_terminate() {
                 return false;

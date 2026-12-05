@@ -32,6 +32,7 @@
 #include <common/path.h>
 #include <common/vecx.h>
 
+#include <kernel/state_archive.h>
 #include <system/epoc.h>
 #include <vfs/vfs.h>
 
@@ -1104,6 +1105,14 @@ namespace eka2l1 {
     }
 
     fbsfont::~fbsfont() {
+        on_retire();
+    }
+
+    void fbsfont::on_retire() {
+        if (!serv) {
+            return;
+        }
+
         // Free atlas + bitmap
         atlas.destroy(serv->get_graphics_driver());
         std::uint8_t *font_ptr = serv->get_shared_chunk_base() + guest_font_offset;
@@ -1123,6 +1132,19 @@ namespace eka2l1 {
         for (std::size_t i = 0; i < shapings.size(); i++) {
             serv->free_general_data_impl(shapings[i]);
         }
+
+        serv = nullptr;
+    }
+
+    void fbsfont::on_discard() {
+        if (serv) {
+            atlas.destroy(serv->get_graphics_driver());
+            serv = nullptr;
+        }
+    }
+
+    void fbsfont::snapshot_state(kernel::state_archive &ar) {
+        ar(guest_font_offset, serv, shapings, font_tables);
     }
 
     fbsfont *fbs_server::get_font(const service::uid id) {

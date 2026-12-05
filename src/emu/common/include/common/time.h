@@ -97,6 +97,9 @@ namespace eka2l1::common {
          */
         virtual std::uint64_t resume() = 0;
 
+        // Only has an effect while the timer is stopped.
+        virtual void set_frozen_microseconds(const std::uint64_t us) = 0;
+
         virtual bool set_target_frequency(const std::uint32_t freq) = 0;
 
         virtual std::uint64_t ticks() = 0;

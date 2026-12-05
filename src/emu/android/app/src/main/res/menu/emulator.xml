@@ -4,6 +4,12 @@
         android:id="@+id/action_exit"
         android:title="@string/exit" />
     <item
+        android:id="@+id/action_save_state"
+        android:title="@string/save_state" />
+    <item
+        android:id="@+id/action_load_state"
+        android:title="@string/load_state" />
+    <item
         android:id="@+id/action_save_log"
         android:title="@string/save_log" />
     <item

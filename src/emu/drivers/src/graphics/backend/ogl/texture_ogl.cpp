@@ -29,6 +29,7 @@
 #include <glad/glad.h>
 #endif
 
+#include <common/algorithm.h>
 #include <common/bytes.h>
 #include <common/log.h>
 #include <drivers/graphics/texture_upload.h>
@@ -96,6 +97,58 @@ namespace eka2l1::drivers {
             return false;
         }
         return bgra8888_to_rgba(dest, data, data_size, size.x, static_cast<std::size_t>(height) * depth, row_length, alignment);
+    }
+
+    ogl_texture::image *ogl_texture::find_image(const int dim, const int level) {
+        for (auto &img : images) {
+            if ((img.dimensions == dim) && (img.level == level)) {
+                return &img;
+            }
+        }
+
+        return nullptr;
+    }
+
+    ogl_texture::image &ogl_texture::define_image(const int dim, const int level) {
+        image *img = find_image(dim, level);
+
+        if (!img) {
+            img = &images.emplace_back();
+            img->dimensions = dim;
+            img->level = level;
+        }
+
+        return *img;
+    }
+
+    void ogl_texture::update_compressed_copy(image *img, const vec3 &offset, const vec3 &size, const void *data, const std::size_t data_size) {
+        if (!img || !data) {
+            return;
+        }
+
+        const std::uint8_t *bytes = reinterpret_cast<const std::uint8_t *>(data);
+
+        if ((offset.x == 0) && (offset.y == 0) && (size.x == img->size.x) && (size.y == img->size.y)) {
+            img->compressed_data.assign(bytes, bytes + data_size);
+            return;
+        }
+
+        // Only the 4x4 blocks of ETC2 can be replaced separately
+        static constexpr std::size_t BLOCK_SIZE = 8;
+
+        const std::size_t image_blocks_per_row = (img->size.x + 3) / 4;
+        const std::size_t blocks_per_row = (size.x + 3) / 4;
+        const std::size_t row_count = (size.y + 3) / 4;
+
+        for (std::size_t row = 0; row < row_count; row++) {
+            const std::size_t dest = ((offset.y / 4 + row) * image_blocks_per_row + offset.x / 4) * BLOCK_SIZE;
+            const std::size_t source = row * blocks_per_row * BLOCK_SIZE;
+            const std::size_t length = blocks_per_row * BLOCK_SIZE;
+
+            if ((dest + length <= img->compressed_data.size()) && (source + length <= data_size)) {
+                std::copy(bytes + source, bytes + source + length, img->compressed_data.begin() + dest);
+            }
+        }
     }
 
     bool ogl_texture::create(graphics_driver *driver, const int dim, const int miplvl, const vec3 &size, const texture_format internal_format,
@@ -247,6 +300,19 @@ namespace eka2l1::drivers {
 
         if (!res) {
             glDeleteTextures(1, &texture);
+            return res;
+        }
+
+        image &img = define_image(dim, miplvl);
+        img.size = size;
+        img.internal_format = converted_internal_format;
+        img.format = converted_format;
+        img.data_type = converted_data_type;
+        img.compressed_data.clear();
+
+        if ((converted_data_type == drivers::texture_data_type::compressed) && data) {
+            const std::uint8_t *bytes = reinterpret_cast<const std::uint8_t *>(data);
+            img.compressed_data.assign(bytes, bytes + total_size);
         }
 
         return res;
@@ -273,7 +339,31 @@ namespace eka2l1::drivers {
     void ogl_texture::generate_mips() {
         bind(nullptr, 0);
         glGenerateMipmap(to_gl_tex_dim(dimensions));
+
+        GLint max_level = 0;
+        glGetTexParameteriv(to_gl_tex_dim(dimensions), GL_TEXTURE_MAX_LEVEL, &max_level);
+
         unbind(nullptr);
+
+        const std::vector<image> bases = images;
+
+        for (const image &base : bases) {
+            if ((base.level != 0) || (base.data_type == texture_data_type::compressed)) {
+                continue;
+            }
+
+            vec3 level_size = base.size;
+
+            for (int level = 1; (level <= max_level) && ((level_size.x > 1) || (level_size.y > 1)); level++) {
+                level_size.x = common::max(level_size.x / 2, 1);
+                level_size.y = common::max(level_size.y / 2, 1);
+
+                image &img = define_image(base.dimensions, level);
+                img = base;
+                img.level = level;
+                img.size = level_size;
+            }
+        }
     }
 
     static GLint translate_hal_swizzle_to_gl_swizzle(channel_swizzle swizz) {
@@ -410,6 +500,7 @@ namespace eka2l1::drivers {
 
             case 2: {
                 glCompressedTexSubImage2D(GL_TEXTURE_2D, mip_lvl, offset.x, offset.y, size.x, size.y, texture_format_to_gl_enum(data_format), static_cast<GLsizei>(data_size), data);
+                update_compressed_copy(find_image(2, mip_lvl), offset, size, data, data_size);
                 break;
             }
 
@@ -454,6 +545,236 @@ namespace eka2l1::drivers {
         unbind(nullptr);
     }
     
+    // Blits whole images between a pair of throwaway framebuffers, leaving every other binding as found.
+    class image_blitter {
+        GLuint fbs_[2];
+        GLint last_read_fb_;
+        GLint last_draw_fb_;
+        GLboolean scissor_;
+
+        static GLenum attachment_of(const texture_format format) {
+            switch (format) {
+            case texture_format::depth16:
+            case texture_format::depth_component:
+                return GL_DEPTH_ATTACHMENT;
+
+            case texture_format::stencil8:
+                return GL_STENCIL_ATTACHMENT;
+
+            case texture_format::depth_stencil:
+            case texture_format::depth24_stencil8:
+                return GL_DEPTH_STENCIL_ATTACHMENT;
+
+            default:
+                return GL_COLOR_ATTACHMENT0;
+            }
+        }
+
+        static void detach(const GLenum fb_target) {
+            for (const GLenum attachment : { GL_COLOR_ATTACHMENT0, GL_DEPTH_ATTACHMENT, GL_STENCIL_ATTACHMENT }) {
+                glFramebufferRenderbuffer(fb_target, attachment, GL_RENDERBUFFER, 0);
+            }
+        }
+
+        bool blit(const GLenum attachment, const int width, const int height) {
+            GLbitfield mask = 0;
+
+            switch (attachment) {
+            case GL_DEPTH_ATTACHMENT:
+                mask = GL_DEPTH_BUFFER_BIT;
+                break;
+
+            case GL_STENCIL_ATTACHMENT:
+                mask = GL_STENCIL_BUFFER_BIT;
+                break;
+
+            case GL_DEPTH_STENCIL_ATTACHMENT:
+                mask = GL_DEPTH_BUFFER_BIT | GL_STENCIL_BUFFER_BIT;
+                break;
+
+            default:
+                mask = GL_COLOR_BUFFER_BIT;
+                break;
+            }
+
+            const GLenum color = (mask == GL_COLOR_BUFFER_BIT) ? GL_COLOR_ATTACHMENT0 : GL_NONE;
+            glReadBuffer(color);
+            glDrawBuffers(1, &color);
+
+            const bool complete = (glCheckFramebufferStatus(GL_READ_FRAMEBUFFER) == GL_FRAMEBUFFER_COMPLETE)
+                && (glCheckFramebufferStatus(GL_DRAW_FRAMEBUFFER) == GL_FRAMEBUFFER_COMPLETE);
+
+            if (complete) {
+                glBlitFramebuffer(0, 0, width, height, 0, 0, width, height, mask, GL_NEAREST);
+            }
+
+            detach(GL_READ_FRAMEBUFFER);
+            detach(GL_DRAW_FRAMEBUFFER);
+
+            return complete;
+        }
+
+    public:
+        explicit image_blitter() {
+            glGetIntegerv(GL_READ_FRAMEBUFFER_BINDING, &last_read_fb_);
+            glGetIntegerv(GL_DRAW_FRAMEBUFFER_BINDING, &last_draw_fb_);
+            scissor_ = glIsEnabled(GL_SCISSOR_TEST);
+
+            glGenFramebuffers(2, fbs_);
+            glBindFramebuffer(GL_READ_FRAMEBUFFER, fbs_[0]);
+            glBindFramebuffer(GL_DRAW_FRAMEBUFFER, fbs_[1]);
+            glDisable(GL_SCISSOR_TEST);
+        }
+
+        ~image_blitter() {
+            glBindFramebuffer(GL_READ_FRAMEBUFFER, last_read_fb_);
+            glBindFramebuffer(GL_DRAW_FRAMEBUFFER, last_draw_fb_);
+            glDeleteFramebuffers(2, fbs_);
+
+            if (scissor_) {
+                glEnable(GL_SCISSOR_TEST);
+            }
+        }
+
+        bool copy_texture_image(const GLenum target, const GLuint source, const GLuint dest, const int level, const texture_format format,
+            const int width, const int height) {
+            const GLenum attachment = attachment_of(format);
+            glFramebufferTexture2D(GL_READ_FRAMEBUFFER, attachment, target, source, level);
+            glFramebufferTexture2D(GL_DRAW_FRAMEBUFFER, attachment, target, dest, level);
+
+            return blit(attachment, width, height);
+        }
+
+        bool copy_renderbuffer(const GLuint source, const GLuint dest, const texture_format format, const int width, const int height) {
+            const GLenum attachment = attachment_of(format);
+            glFramebufferRenderbuffer(GL_READ_FRAMEBUFFER, attachment, GL_RENDERBUFFER, source);
+            glFramebufferRenderbuffer(GL_DRAW_FRAMEBUFFER, attachment, GL_RENDERBUFFER, dest);
+
+            return blit(attachment, width, height);
+        }
+    };
+
+    static void set_level_range(ogl_texture &tex, const GLenum target, const GLint base, const GLint max) {
+        tex.bind(nullptr, 0);
+        glTexParameteri(target, GL_TEXTURE_BASE_LEVEL, base);
+        glTexParameteri(target, GL_TEXTURE_MAX_LEVEL, max);
+        tex.unbind(nullptr);
+    }
+
+    bool ogl_texture::copy_from(graphics_driver *driver, drivers::texture &source_base) {
+        ogl_texture &source = static_cast<ogl_texture &>(source_base);
+
+        if (&source == this) {
+            return true;
+        }
+
+        const GLenum target = to_gl_tex_dim(source.dimensions);
+
+        if (!source.texture || ((target != GL_TEXTURE_2D) && (target != GL_TEXTURE_CUBE_MAP))) {
+            return false;
+        }
+
+        const bool stale_image = std::any_of(images.begin(), images.end(), [&](const image &img) {
+            return !source.find_image(img.dimensions, img.level);
+        });
+
+        // A GL name can neither change its target nor drop an image
+        if (texture && (stale_image || (static_cast<GLenum>(to_gl_tex_dim(dimensions)) != target))) {
+            glDeleteTextures(1, &texture);
+            texture = 0;
+        }
+
+        if (!texture) {
+            glGenTextures(1, &texture);
+        }
+
+        dimensions = source.dimensions;
+        tex_size = source.tex_size;
+        internal_format = source.internal_format;
+        format = source.format;
+        tex_data_type = source.tex_data_type;
+        pixels_per_line = source.pixels_per_line;
+        images = source.images;
+
+        static const GLenum PARAMETERS[] = {
+            GL_TEXTURE_MIN_FILTER, GL_TEXTURE_MAG_FILTER, GL_TEXTURE_WRAP_S, GL_TEXTURE_WRAP_T,
+            GL_TEXTURE_SWIZZLE_R, GL_TEXTURE_SWIZZLE_G, GL_TEXTURE_SWIZZLE_B, GL_TEXTURE_SWIZZLE_A,
+            GL_TEXTURE_BASE_LEVEL, GL_TEXTURE_MAX_LEVEL
+        };
+        static constexpr std::size_t PARAMETER_COUNT = sizeof(PARAMETERS) / sizeof(PARAMETERS[0]);
+
+        GLint values[PARAMETER_COUNT] = {};
+        GLfloat anisotrophy = 1.0f;
+        const bool has_anisotrophy = driver->support_extension(graphics_driver_extension_anisotrophy_filtering);
+
+        source.bind(driver, 0);
+
+        for (std::size_t i = 0; i < PARAMETER_COUNT; i++) {
+            glGetTexParameteriv(target, PARAMETERS[i], &values[i]);
+        }
+
+        if (has_anisotrophy) {
+            glGetTexParameterfv(target, GL_TEXTURE_MAX_ANISOTROPY_EXT, &anisotrophy);
+        }
+
+        source.unbind(driver);
+        bind(driver, 0);
+
+        for (std::size_t i = 0; i < PARAMETER_COUNT; i++) {
+            glTexParameteri(target, PARAMETERS[i], values[i]);
+        }
+
+        if (has_anisotrophy) {
+            glTexParameterf(target, GL_TEXTURE_MAX_ANISOTROPY_EXT, anisotrophy);
+        }
+
+        glPixelStorei(GL_UNPACK_ROW_LENGTH, 0);
+        glPixelStorei(GL_UNPACK_ALIGNMENT, 4);
+
+        for (const image &img : images) {
+            const GLenum image_target = (img.dimensions == 2) ? GL_TEXTURE_2D : (GL_TEXTURE_CUBE_MAP_POSITIVE_X + img.dimensions - 4);
+
+            if (img.data_type == texture_data_type::compressed) {
+                glCompressedTexImage2D(image_target, img.level, texture_format_to_gl_enum(img.internal_format), img.size.x, img.size.y, 0,
+                    static_cast<GLsizei>(img.compressed_data.size()), img.compressed_data.data());
+            } else {
+                glTexImage2D(image_target, img.level, texture_format_to_gl_enum(img.internal_format), img.size.x, img.size.y, 0,
+                    texture_format_to_gl_enum(img.format), texture_data_type_to_gl_enum(img.data_type), nullptr);
+            }
+        }
+
+        unbind(driver);
+
+        const GLint base_level = values[PARAMETER_COUNT - 2];
+        const GLint max_level = values[PARAMETER_COUNT - 1];
+
+        image_blitter blitter;
+        bool result = true;
+
+        for (const image &img : images) {
+            if ((img.data_type == texture_data_type::compressed) || (img.size.x <= 0) || (img.size.y <= 0)) {
+                continue;
+            }
+
+            const GLenum image_target = (img.dimensions == 2) ? GL_TEXTURE_2D : (GL_TEXTURE_CUBE_MAP_POSITIVE_X + img.dimensions - 4);
+
+            // An image outside of a complete mipmap chain is only attachable while it is the base level
+            set_level_range(source, target, img.level, img.level);
+            set_level_range(*this, target, img.level, img.level);
+
+            if (!blitter.copy_texture_image(image_target, source.texture, texture, img.level, img.internal_format, img.size.x, img.size.y)) {
+                LOG_ERROR(DRIVER_GRAPHICS, "Unable to copy texture image (format={}, level={}, size={}x{})", static_cast<int>(img.internal_format),
+                    img.level, img.size.x, img.size.y);
+                result = false;
+            }
+        }
+
+        set_level_range(source, target, base_level, max_level);
+        set_level_range(*this, target, base_level, max_level);
+
+        return result;
+    }
+
     void ogl_renderbuffer::bind(graphics_driver *driver, const int binding) {
         glGetIntegerv(GL_RENDERBUFFER_BINDING, &last_renderbuffer);
         glBindRenderbuffer(GL_RENDERBUFFER, handle);
@@ -477,6 +798,25 @@ namespace eka2l1::drivers {
         unbind(nullptr);
 
         return true;
+    }
+
+    bool ogl_renderbuffer::copy_from(graphics_driver *driver, renderbuffer &source_base) {
+        ogl_renderbuffer &source = static_cast<ogl_renderbuffer &>(source_base);
+
+        if (&source == this) {
+            return true;
+        }
+
+        if (!source.handle || !create(driver, source.tex_size, source.internal_format)) {
+            return false;
+        }
+
+        if ((tex_size.x <= 0) || (tex_size.y <= 0)) {
+            return true;
+        }
+
+        image_blitter blitter;
+        return blitter.copy_renderbuffer(source.handle, handle, internal_format, tex_size.x, tex_size.y);
     }
 
     ogl_renderbuffer::ogl_renderbuffer() {

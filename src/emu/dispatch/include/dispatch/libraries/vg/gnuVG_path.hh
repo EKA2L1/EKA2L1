@@ -213,6 +213,7 @@ namespace gnuVG {
 		void vgPathTransformedBounds(VGfloat * minX, VGfloat * minY,
 					     VGfloat * width, VGfloat * height);
 		virtual void vgDrawPath(const GraphicState &state, VGbitfield paintModes);
+		void snapshot_state(eka2l1::kernel::state_archive &ar) override;
 	};
 }
 

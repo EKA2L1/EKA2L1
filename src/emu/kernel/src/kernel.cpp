@@ -107,6 +107,7 @@ namespace eka2l1 {
 
     void kernel_system::wipeout() {
         wiping_ = true;
+        drop_snapshots();
         queued_boot_servers_.clear();
         starting_boot_server_ = 0;
         processes_awaiting_boot_.clear();
@@ -202,7 +203,7 @@ namespace eka2l1 {
             lock();
             thr->signal_request();
             unlock();
-        });
+        }, true);
 
         // Get base time
         base_time_ = common::get_current_utc_time_in_microseconds_since_0ad();
@@ -833,7 +834,8 @@ namespace eka2l1 {
         return msgs_[handle - 1].get();
     }
 
-    static bool destroy_object_in_container(std::vector<kernel_obj_unq_ptr> &container, kernel_obj_ptr obj) {
+    template <typename F>
+    static bool destroy_object_in_container(std::vector<kernel_obj_unq_ptr> &container, kernel_obj_ptr obj, F &&retire) {
         auto locate = [&]() {
             return std::lower_bound(container.begin(), container.end(), obj, [](const auto &lhs, const auto &rhs) {
                 return lhs->unique_id() < rhs->unique_id();
@@ -859,7 +861,9 @@ namespace eka2l1 {
         res = locate();
 
         if ((res != container.end()) && (res->get() == obj)) {
+            kernel_obj_unq_ptr removed = std::move(*res);
             container.erase(res);
+            retire(std::move(removed));
         }
 
         return true;
@@ -873,7 +877,10 @@ namespace eka2l1 {
         switch (obj->get_object_type()) {
 #define OBJECT_SEARCH(obj_type, obj_map)                  \
     case kernel::object_type::obj_type: {                 \
-        return destroy_object_in_container(obj_map, obj); \
+        return destroy_object_in_container(obj_map, obj,  \
+            [this](kernel_obj_unq_ptr removed) {          \
+                retire_object(std::move(removed));        \
+            });                                           \
     }
 
             OBJECT_SEARCH(mutex, mutexes_)

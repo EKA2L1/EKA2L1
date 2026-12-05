@@ -29,10 +29,12 @@ import android.content.Intent;
 import android.content.pm.ActivityInfo;
 import android.content.res.Configuration;
 import android.content.res.TypedArray;
+import android.graphics.Bitmap;
 import android.graphics.Rect;
 import android.graphics.RectF;
 import android.os.Build;
 import android.os.Bundle;
+import android.text.format.DateUtils;
 import android.util.SparseIntArray;
 import android.view.Display;
 import android.view.KeyEvent;
@@ -43,9 +45,13 @@ import android.view.MotionEvent;
 import android.view.SurfaceHolder;
 import android.view.SurfaceView;
 import android.view.View;
+import android.view.ViewGroup;
 import android.view.WindowManager;
+import android.widget.BaseAdapter;
 import android.widget.FrameLayout;
+import android.widget.ImageView;
 import android.widget.LinearLayout;
+import android.widget.TextView;
 import android.widget.Toast;
 
 import androidx.activity.result.ActivityResultLauncher;
@@ -80,6 +86,8 @@ import java.io.FileOutputStream;
 import java.io.IOException;
 import java.io.InputStream;
 import java.io.InputStreamReader;
+import java.nio.ByteBuffer;
+import java.text.DateFormat;
 import java.text.SimpleDateFormat;
 import java.util.Date;
 import java.util.Map;
@@ -303,6 +311,16 @@ public class EmulatorActivity extends AppCompatActivity {
             }
             return true;
         }
+        if (keyCode == KeyEvent.KEYCODE_F5 || keyCode == KeyEvent.KEYCODE_F8) {
+            if (event.getRepeatCount() == 0) {
+                if (keyCode == KeyEvent.KEYCODE_F5) {
+                    saveState();
+                } else {
+                    loadLatestState();
+                }
+            }
+            return true;
+        }
         return super.onKeyDown(keyCode, event);
     }
 
@@ -340,10 +358,113 @@ public class EmulatorActivity extends AppCompatActivity {
         return super.onCreateOptionsMenu(menu);
     }
 
+    // On the UI thread so that the surface can't go away meanwhile.
+    private void saveState() {
+        showStateResult(Emulator.saveState(), R.string.state_saved);
+    }
+
+    private void loadState(long id) {
+        showStateResult(Emulator.loadState(id), R.string.state_loaded);
+    }
+
+    private void loadLatestState() {
+        long[] states = Emulator.getSaveStates();
+        if (states.length == 0) {
+            Toast.makeText(this, R.string.state_error_empty, Toast.LENGTH_SHORT).show();
+            return;
+        }
+        loadState(states[states.length - 2]);
+    }
+
+    private void showStateResult(int result, int successMessage) {
+        int message;
+        switch (result) {
+            case Emulator.STATE_OK:
+                message = successMessage;
+                break;
+            case Emulator.STATE_ERROR_EMPTY:
+                message = R.string.state_error_empty;
+                break;
+            case Emulator.STATE_ERROR_OBJECTS_CHANGED:
+                message = R.string.state_error_objects_changed;
+                break;
+            case Emulator.STATE_ERROR_UNSUPPORTED:
+                message = R.string.state_error_unsupported;
+                break;
+            default:
+                message = R.string.state_error_busy;
+                break;
+        }
+        Toast.makeText(this, message, Toast.LENGTH_SHORT).show();
+    }
+
+    // Newest first; picking one loads it.
+    private void showSaveStates() {
+        long[] states = Emulator.getSaveStates();
+        AlertDialog.Builder builder = new AlertDialog.Builder(this)
+                .setTitle(R.string.load_state)
+                .setNegativeButton(android.R.string.cancel, null);
+        if (states.length == 0) {
+            builder.setMessage(R.string.state_list_empty).show();
+            return;
+        }
+
+        int count = states.length / 2;
+        long[] ids = new long[count];
+        long[] times = new long[count];
+        Bitmap[] thumbnails = new Bitmap[count];
+        int[] size = new int[2];
+        for (int i = 0; i < count; i++) {
+            int index = (count - 1 - i) * 2;
+            ids[i] = states[index];
+            times[i] = states[index + 1] * 1000;
+            byte[] pixels = Emulator.getSaveStateThumbnail(ids[i], size);
+            if (pixels != null) {
+                thumbnails[i] = Bitmap.createBitmap(size[0], size[1], Bitmap.Config.ARGB_8888);
+                thumbnails[i].copyPixelsFromBuffer(ByteBuffer.wrap(pixels));
+            }
+        }
+
+        DateFormat timeFormat = DateFormat.getTimeInstance(DateFormat.MEDIUM);
+        BaseAdapter adapter = new BaseAdapter() {
+            @Override
+            public int getCount() {
+                return count;
+            }
+
+            @Override
+            public Object getItem(int position) {
+                return ids[position];
+            }
+
+            @Override
+            public long getItemId(int position) {
+                return ids[position];
+            }
+
+            @Override
+            public View getView(int position, View view, ViewGroup parent) {
+                if (view == null) {
+                    view = getLayoutInflater().inflate(R.layout.list_row_save_state, parent, false);
+                }
+                ((ImageView) view.findViewById(R.id.save_state_thumbnail)).setImageBitmap(thumbnails[position]);
+                ((TextView) view.findViewById(R.id.save_state_time)).setText(timeFormat.format(new Date(times[position])));
+                ((TextView) view.findViewById(R.id.save_state_age)).setText(DateUtils.getRelativeTimeSpanString(times[position],
+                        System.currentTimeMillis(), DateUtils.SECOND_IN_MILLIS));
+                return view;
+            }
+        };
+        builder.setAdapter(adapter, (dialog, which) -> loadState(ids[which])).show();
+    }
+
     @Override
     public boolean onOptionsItemSelected(@NonNull MenuItem item) {
         int id = item.getItemId();
-        if (id == R.id.action_exit) {
+        if (id == R.id.action_save_state) {
+            saveState();
+        } else if (id == R.id.action_load_state) {
+            showSaveStates();
+        } else if (id == R.id.action_exit) {
             showExitConfirmation();
         } else if (id == R.id.action_save_log) {
             saveLog();
@@ -497,6 +618,13 @@ public class EmulatorActivity extends AppCompatActivity {
         overlayView.setOverlay(keyboard);
         keyboard.setView(overlayView);
 
+        keyboard.setHostKeyListener(keyCode -> {
+            if (keyCode == Keycode.HOST_SAVE_STATE) {
+                saveState();
+            } else if (keyCode == Keycode.HOST_LOAD_STATE) {
+                showSaveStates();
+            }
+        });
         keyboard.setLayoutListener(vk -> {
             try {
                 File parentFile = new File(Emulator.getConfigsDir(), appDirName);

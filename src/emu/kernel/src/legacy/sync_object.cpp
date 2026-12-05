@@ -28,6 +28,11 @@ namespace eka2l1::kernel::legacy {
         , count_(init_count) {
     }
 
+    void sync_object_base::snapshot_state(state_archive &ar) {
+        kernel_obj::snapshot_state(ar);
+        ar(waits_, suspended_, count_);
+    }
+
     void sync_object_base::signal_impl(std::int32_t signal_count) {
         std::int32_t prev_count = count_;
 

@@ -14,10 +14,12 @@ enum KeypadElement: Hashable {
     case call
     case end
     case edit
+    case saveState
+    case loadState
     case key(QwertyKey)
 
     static let controls: [KeypadElement] = [
-        .dpad, .leftSoft, .rightSoft, .numeric, .menu, .clear, .call, .end, .edit
+        .dpad, .leftSoft, .rightSoft, .numeric, .menu, .clear, .call, .end, .edit, .saveState, .loadState
     ]
     static let allCases = controls + QwertyKey.allCases.map(KeypadElement.key)
 
@@ -33,6 +35,8 @@ enum KeypadElement: Hashable {
         case .call: return "call"
         case .end: return "end"
         case .edit: return "edit"
+        case .saveState: return "saveState"
+        case .loadState: return "loadState"
         case .key(let key): return key.rawValue
         }
     }
@@ -48,6 +52,8 @@ enum KeypadElement: Hashable {
         case .call: return String(localized: "keypad.accessibility.call")
         case .end: return String(localized: "keypad.accessibility.end")
         case .edit: return String(localized: "key.edit")
+        case .saveState: return String(localized: "state.save")
+        case .loadState: return String(localized: "state.load")
         case .key(let key): return key.title
         }
     }
@@ -60,6 +66,9 @@ enum KeypadElement: Hashable {
 
     static let hiddenByDefault: [String] = [KeypadElement.call, .end, .edit].map(\.rawValue).sorted()
 
+    // Listed in shownControls when on, so that layouts saved before they existed keep them off.
+    static let optIn: Set<KeypadElement> = [.saveState, .loadState]
+
     func size(in canvasSize: CGSize) -> CGSize {
         // Base both orientations on the display's physical short edge so a
         // rotation never changes the apparent control size. Cap growth on
@@ -71,7 +80,7 @@ enum KeypadElement: Hashable {
         switch self {
         case .dpad:
             return CGSize(width: majorWidth - 4, height: majorWidth - 4)
-        case .leftSoft, .rightSoft, .menu, .clear, .call, .end, .edit:
+        case .leftSoft, .rightSoft, .menu, .clear, .call, .end, .edit, .saveState, .loadState:
             return CGSize(width: 56 * scale, height: 36 * scale)
         case .numeric:
             return CGSize(width: majorWidth, height: majorWidth * 190 / 150)
@@ -145,21 +154,37 @@ struct KeypadLayoutConfiguration: Codable, Equatable {
     var call: NormalizedKeypadPoint?
     var end: NormalizedKeypadPoint?
     var edit: NormalizedKeypadPoint?
+    var saveState: NormalizedKeypadPoint?
+    var loadState: NormalizedKeypadPoint?
     // Nil for layouts saved before the setting existed; they take the reset layout's default.
     var hiddenElements: [String]?
     // QWERTY keys are listed when shown, so a layout saved before they existed keeps them off.
     var shownKeys: [String]?
     var keyPoints: [String: NormalizedKeypadPoint]?
+    var shownControls: [String]?
 
     func isHidden(_ element: KeypadElement) -> Bool {
         if case .key(let key) = element {
             return !(shownKeys?.contains(key.rawValue) ?? false)
+        }
+        if KeypadElement.optIn.contains(element) {
+            return !(shownControls?.contains(element.rawValue) ?? false)
         }
         return hiddenElements?.contains(element.rawValue) ?? false
     }
 
     mutating func setHidden(_ hidden: Bool, for element: KeypadElement) {
         guard element != .menu else { return }
+        if KeypadElement.optIn.contains(element) {
+            var current = Set(shownControls ?? [])
+            if hidden {
+                current.remove(element.rawValue)
+            } else {
+                current.insert(element.rawValue)
+            }
+            shownControls = current.sorted()
+            return
+        }
         if case .key(let key) = element {
             var current = Set(shownKeys ?? [])
             if hidden {
@@ -214,6 +239,8 @@ struct KeypadLayoutConfiguration: Codable, Equatable {
         case .call: call = normalized
         case .end: end = normalized
         case .edit: edit = normalized
+        case .saveState: saveState = normalized
+        case .loadState: loadState = normalized
         case .key(let key): keyPoints = (keyPoints ?? [:]).merging([key.rawValue: normalized]) { $1 }
         }
     }
@@ -263,6 +290,8 @@ struct KeypadLayoutConfiguration: Codable, Equatable {
             let fallback = classicDefault(in: size, safeAreaInsets: safeAreaInsets)
             configuration.call = configuration.call ?? fallback.call
             configuration.end = configuration.end ?? fallback.end
+            configuration.saveState = configuration.saveState ?? fallback.saveState
+            configuration.loadState = configuration.loadState ?? fallback.loadState
             configuration.hiddenElements = configuration.hiddenElements ?? fallback.hiddenElements
             if configuration.edit == nil {
                 configuration.edit = fallback.edit
@@ -337,6 +366,8 @@ struct KeypadLayoutConfiguration: Codable, Equatable {
                 call: .make(call, in: size),
                 end: .make(end, in: size),
                 edit: .make(CGPoint(x: softRowCenterX, y: menu.y), in: size),
+                saveState: .make(CGPoint(x: leftSoft.x, y: leftSoft.y - softKeySize.height - 12), in: size),
+                loadState: .make(CGPoint(x: rightSoft.x, y: rightSoft.y - softKeySize.height - 12), in: size),
                 hiddenElements: KeypadElement.hiddenByDefault,
                 keyPoints: qwertyPoints(
                     centerX: softRowCenterX,
@@ -396,6 +427,8 @@ struct KeypadLayoutConfiguration: Codable, Equatable {
             call: .make(call, in: size),
             end: .make(end, in: size),
             edit: .make(CGPoint(x: softRowCenterX, y: softCenterY - softKeySize.height - 12), in: size),
+            saveState: .make(CGPoint(x: leftSoft.x, y: softCenterY - softKeySize.height - 12), in: size),
+            loadState: .make(CGPoint(x: rightSoft.x, y: softCenterY - softKeySize.height - 12), in: size),
             hiddenElements: KeypadElement.hiddenByDefault,
             keyPoints: qwertyPoints(
                 centerX: softRowCenterX,
@@ -441,6 +474,8 @@ struct KeypadLayoutConfiguration: Codable, Equatable {
         case .call: return call ?? NormalizedKeypadPoint(x: 0.5, y: 0.5)
         case .end: return end ?? NormalizedKeypadPoint(x: 0.5, y: 0.5)
         case .edit: return edit ?? NormalizedKeypadPoint(x: 0.5, y: 0.5)
+        case .saveState: return saveState ?? NormalizedKeypadPoint(x: 0.5, y: 0.5)
+        case .loadState: return loadState ?? NormalizedKeypadPoint(x: 0.5, y: 0.5)
         case .key(let key): return keyPoints?[key.rawValue] ?? NormalizedKeypadPoint(x: 0.5, y: 0.5)
         }
     }
@@ -487,6 +522,8 @@ struct KeypadMenuActions {
     var guestScreenModes: [Int]
     var guestScreenMode: Binding<Int>
     var frameLimit: Binding<Int>
+    var saveState: () -> Void
+    var showSaveStates: () -> Void
     var saveScreenshot: () -> Void
     var exitGame: () -> Void
 }
@@ -539,6 +576,18 @@ struct SystemMenuKey: View {
             }
         } label: {
             Label("emulator.menu.gameSettings", systemImage: "slider.horizontal.3")
+        }
+
+        Button {
+            actions.saveState()
+        } label: {
+            Label("state.save", systemImage: "bookmark")
+        }
+
+        Button {
+            actions.showSaveStates()
+        } label: {
+            Label("state.load", systemImage: "clock.arrow.circlepath")
         }
 
         Button {
@@ -608,6 +657,12 @@ struct VirtualKeypad: View {
                         PhoneKey(side: .end, size: KeypadElement.end.size(in: controlSize))
                     case .edit:
                         EditKey(size: KeypadElement.edit.size(in: controlSize))
+                    case .saveState:
+                        StateKey(kind: .save, size: KeypadElement.saveState.size(in: controlSize),
+                                 action: actions.saveState)
+                    case .loadState:
+                        StateKey(kind: .load, size: KeypadElement.loadState.size(in: controlSize),
+                                 action: actions.showSaveStates)
                     case .key(let key):
                         QwertyKeyCap(key: key, size: element.size(in: controlSize))
                     }
@@ -910,6 +965,10 @@ struct KeypadLayoutEditor: View {
             PhoneKey(side: .end, size: elementSize)
         case .edit:
             EditKey(size: elementSize)
+        case .saveState:
+            StateKey(kind: .save, size: elementSize) {}
+        case .loadState:
+            StateKey(kind: .load, size: elementSize) {}
         case .key(let key):
             QwertyKeyCap(key: key, size: elementSize)
         }

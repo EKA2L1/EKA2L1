@@ -89,7 +89,7 @@ namespace eka2l1::drivers {
                     ogl_texture *ostencil = reinterpret_cast<ogl_texture*>(stencil_buffer);
                     glFramebufferTexture2D(GL_FRAMEBUFFER, GL_STENCIL_ATTACHMENT, ((ostencil->get_total_dimensions() > 3)
                         ? GL_TEXTURE_CUBE_MAP_POSITIVE_X + face_index_of_stencil_buffer : GL_TEXTURE_2D),
-                        static_cast<GLuint>(depth_buffer->driver_handle()), 0);
+                        static_cast<GLuint>(stencil_buffer->driver_handle()), 0);
                 }
             }
         }
@@ -158,6 +158,15 @@ namespace eka2l1::drivers {
         bind_driver = nullptr;
     }
 
+    static void attach_to_bound(const GLenum attachment, drawable *target, const int face_index) {
+        if (!target || (target->get_drawable_type() == DRAWABLE_TYPE_RENDERBUFFER)) {
+            glFramebufferRenderbuffer(GL_FRAMEBUFFER, attachment, GL_RENDERBUFFER, target ? static_cast<GLuint>(target->driver_handle()) : 0);
+        } else {
+            glFramebufferTexture2D(GL_FRAMEBUFFER, attachment, (target->get_total_dimensions() > 3) ? (GL_TEXTURE_CUBE_MAP_POSITIVE_X + face_index)
+                : GL_TEXTURE_2D, static_cast<GLuint>(target->driver_handle()), 0);
+        }
+    }
+
     std::int32_t ogl_framebuffer::set_color_buffer(drawable *tex, const int face_index, const std::int32_t position) {
         std::int32_t attachment_id = position;
 
@@ -187,62 +196,20 @@ namespace eka2l1::drivers {
             color_buffers[attachment_id] = tex;
         }
 
-        if (tex->get_drawable_type() == DRAWABLE_TYPE_RENDERBUFFER) {
-            glFramebufferRenderbuffer(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0 + attachment_id, GL_RENDERBUFFER,
-                static_cast<GLuint>(tex->driver_handle()));
-        } else {
-            ogl_texture *ocolour = reinterpret_cast<ogl_texture*>(color_buffers[attachment_id]);
-
-            glFramebufferTexture2D(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0 + attachment_id, ((ocolour->get_total_dimensions() > 3) ?
-                (GL_TEXTURE_CUBE_MAP_POSITIVE_X + face_index) : GL_TEXTURE_2D), static_cast<GLuint>(ocolour->driver_handle()), 0);
-        }
-
+        attach_to_bound(GL_COLOR_ATTACHMENT0 + attachment_id, tex, face_index);
         return attachment_id;
     }
 
     bool ogl_framebuffer::set_depth_stencil_buffer(drawable *depth, drawable *stencil, const int depth_face_index, const int stencil_face_index) {
-        if ((depth != depth_buffer) && (depth == stencil)) {
-            depth_buffer = depth;
-            stencil_buffer = stencil;
+        depth_buffer = depth;
+        stencil_buffer = stencil;
 
-            if (depth_buffer->get_drawable_type() == DRAWABLE_TYPE_RENDERBUFFER) {
-                glFramebufferRenderbuffer(GL_FRAMEBUFFER, GL_DEPTH_STENCIL_ATTACHMENT, GL_RENDERBUFFER,
-                    static_cast<GLuint>(depth_buffer->driver_handle()));
-            } else {
-                ogl_texture *odepth = reinterpret_cast<ogl_texture*>(depth_buffer);
-
-                glFramebufferTexture2D(GL_FRAMEBUFFER, GL_DEPTH_STENCIL_ATTACHMENT, ((odepth->get_total_dimensions() > 3) ?
-                    (GL_TEXTURE_CUBE_MAP_POSITIVE_X + depth_face_index) : GL_TEXTURE_2D), static_cast<GLuint>(depth_buffer->driver_handle()), 0);
-            }
+        // Attach again even when nothing changed here, the drawable may have got another backing object
+        if (depth == stencil) {
+            attach_to_bound(GL_DEPTH_STENCIL_ATTACHMENT, depth, depth_face_index);
         } else {
-            if (depth != depth_buffer) {
-                depth_buffer = depth;
-
-                if (depth_buffer->get_drawable_type() == DRAWABLE_TYPE_RENDERBUFFER) {
-                    glFramebufferRenderbuffer(GL_FRAMEBUFFER, GL_DEPTH_ATTACHMENT, GL_RENDERBUFFER,
-                        static_cast<GLuint>(depth_buffer->driver_handle()));
-                } else {
-                    ogl_texture *odepth = reinterpret_cast<ogl_texture*>(depth_buffer);
-
-                    glFramebufferTexture2D(GL_FRAMEBUFFER, GL_DEPTH_ATTACHMENT, ((odepth->get_total_dimensions() > 3) ?
-                        (GL_TEXTURE_CUBE_MAP_POSITIVE_X + depth_face_index) : GL_TEXTURE_2D), static_cast<GLuint>(depth_buffer->driver_handle()), 0);
-                }
-            }
-            
-            if (stencil != stencil_buffer) {
-                stencil_buffer = stencil;
-
-                if (stencil_buffer->get_drawable_type() == DRAWABLE_TYPE_RENDERBUFFER) {
-                    glFramebufferRenderbuffer(GL_FRAMEBUFFER, GL_STENCIL_ATTACHMENT, GL_RENDERBUFFER,
-                        static_cast<GLuint>(stencil_buffer->driver_handle()));
-                } else {
-                    ogl_texture *ostencil = reinterpret_cast<ogl_texture*>(stencil_buffer);
-
-                    glFramebufferTexture2D(GL_FRAMEBUFFER, GL_STENCIL_ATTACHMENT, ((ostencil->get_total_dimensions() > 3) ?
-                        (GL_TEXTURE_CUBE_MAP_POSITIVE_X + depth_face_index) : GL_TEXTURE_2D),
-                        static_cast<GLuint>(stencil_buffer->driver_handle()), 0);
-                }
-            }
+            attach_to_bound(GL_DEPTH_ATTACHMENT, depth, depth_face_index);
+            attach_to_bound(GL_STENCIL_ATTACHMENT, stencil, stencil_face_index);
         }
 
         if (glCheckFramebufferStatus(GL_FRAMEBUFFER) != GL_FRAMEBUFFER_COMPLETE) {

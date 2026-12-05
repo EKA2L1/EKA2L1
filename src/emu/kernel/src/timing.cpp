@@ -230,6 +230,38 @@ namespace eka2l1 {
         return false;
     }
 
+    std::vector<event> ntimer::snapshot_events() {
+        const std::lock_guard<std::mutex> guard(lock_);
+        std::vector<event> result;
+
+        std::copy_if(events_.begin(), events_.end(), std::back_inserter(result), [this](const event &evt) {
+            return event_types_[evt.event_type].in_snapshot;
+        });
+
+        return result;
+    }
+
+    void ntimer::rewind(const std::uint64_t time_us, const std::vector<event> &events) {
+        const std::lock_guard<std::mutex> guard(lock_);
+        const std::uint64_t now = teletimer_->microseconds();
+
+        events_.erase(std::remove_if(events_.begin(), events_.end(), [this](const event &evt) {
+            return event_types_[evt.event_type].in_snapshot;
+        }), events_.end());
+
+        for (event &evt : events_) {
+            evt.event_time = time_us + ((evt.event_time > now) ? (evt.event_time - now) : 0);
+        }
+
+        events_.insert(events_.end(), events.begin(), events.end());
+
+        std::stable_sort(events_.begin(), events_.end(), [](const event &lhs, const event &rhs) {
+            return lhs.event_time > rhs.event_time;
+        });
+
+        teletimer_->set_frozen_microseconds(time_us);
+    }
+
     bool ntimer::set_clock_frequency_mhz(const std::uint32_t cpu_mhz) {
         if (teletimer_->set_target_frequency(cpu_mhz * 10000000)) {
             CPU_HZ_ = cpu_mhz * 10000000;
@@ -243,13 +275,14 @@ namespace eka2l1 {
         return static_cast<std::uint32_t>(CPU_HZ_ / 1000000);
     }
 
-    int ntimer::register_event(const std::string &name, timed_callback callback) {
+    int ntimer::register_event(const std::string &name, timed_callback callback, const bool in_snapshot) {
         const std::lock_guard<std::mutex> guard(lock_);
 
         event_type evtype;
 
         evtype.name = name;
         evtype.callback = callback;
+        evtype.in_snapshot = in_snapshot;
 
         for (std::size_t i = 0; i < event_types_.size(); i++) {
             if (event_types_[i].callback == nullptr) {

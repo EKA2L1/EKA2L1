@@ -48,6 +48,7 @@
 
 #include <array>
 #include <atomic>
+#include <deque>
 #include <fstream>
 #include <string>
 
@@ -60,6 +61,7 @@
 #include <mem/mem.h>
 #include <mem/ptr.h>
 
+#include <dispatch/libraries/egl/snapshot.h>
 #include <dispatch/libraries/register.h>
 #include <dispatch/dispatcher.h>
 #include <j2me/applist.h>
@@ -166,7 +168,37 @@ namespace eka2l1 {
         std::atomic<bool> paused = false;
 
         // The frontend's request, which device access and resets must preserve
-        bool pause_requested = false;
+        std::atomic<bool> pause_requested = false;
+        std::atomic<std::uint32_t> pause_count = 0;
+
+        struct session_state {
+            std::shared_ptr<kernel::snapshot> kernel_;
+            dispatch::host_state host_;
+
+            // None without a graphics driver
+            std::shared_ptr<dispatch::egl_snapshot> graphics_;
+        };
+
+        struct saved_state {
+            session_state state_;
+            system::state_info info_;
+        };
+
+        // Changed only while frozen. The lock is for readers on other threads.
+        std::deque<saved_state> states_;
+        mutable std::mutex states_mut_;
+
+        std::atomic<std::size_t> state_capacity_ = system::DEFAULT_STATE_CAPACITY;
+        std::uint64_t next_state_id_ = 1;
+
+        void capture_thumbnail(system::state_info &info);
+        kernel::snapshot_error capture_state(session_state &state);
+        kernel::snapshot_error load_snapshot(const session_state target);
+        bool apply_state(const session_state &state);
+        void drop_states(const bool driver_alive);
+
+        template <typename F>
+        kernel::snapshot_error while_frozen(F &&func);
 
         std::unordered_map<uint32_t, hal_instance> hals_;
 
@@ -197,6 +229,9 @@ namespace eka2l1 {
 #if ENABLE_SCRIPTING
             scripting_.reset();
 #endif
+
+            // Frontends may destroy the driver first
+            drop_states(false);
 
             // Reset dispatchers...
             if (dispatcher_)
@@ -382,7 +417,7 @@ namespace eka2l1 {
         }
 
         void end_access() {
-            paused = pause_requested;
+            paused = pause_requested.load();
             mut.unlock();
         }
 
@@ -554,6 +589,14 @@ namespace eka2l1 {
         bool pause();
         bool unpause();
 
+        kernel::snapshot_error save_state();
+        kernel::snapshot_error load_state(const std::uint64_t id);
+        std::vector<system::state_info> list_states() const;
+
+        void set_state_capacity(const std::size_t capacity) {
+            state_capacity_ = std::max<std::size_t>(capacity, 1);
+        }
+
         memory_system *get_memory_system() {
             return mem_.get();
         }
@@ -696,6 +739,11 @@ namespace eka2l1 {
 
     void system_impl::set_graphics_driver(drivers::graphics_driver *graphics_driver) {
         start_access();
+
+        if (gdriver != graphics_driver) {
+            drop_states(false);
+        }
+
         gdriver = graphics_driver;
 
         if (dispatcher_) {
@@ -735,6 +783,7 @@ namespace eka2l1 {
         // Device access may have cleared it while this waited for the lock
         paused = true;
         pause_requested = true;
+        pause_count++;
 
         if (timing_)
             timing_->set_paused(true);
@@ -761,6 +810,275 @@ namespace eka2l1 {
             adriver->resume(drivers::audio_suspend_reason_emulation);
 
         return true;
+    }
+
+    template <typename F>
+    kernel::snapshot_error system_impl::while_frozen(F &&func) {
+        const std::uint32_t pauses_before = pause_count;
+        const bool was_paused = pause_requested;
+
+        if (!was_paused) {
+            pause();
+        }
+
+        kernel::snapshot_error result = kernel::snapshot_error::busy;
+
+        {
+            const std::lock_guard<std::mutex> guard(mut);
+
+            if (kern_ && timing_) {
+                const std::lock_guard<kernel_system> kern_guard(*kern_);
+                result = func();
+            }
+        }
+
+        // Someone else pausing meanwhile still expects to be the one to resume
+        if (!was_paused && (pause_count == pauses_before + 1)) {
+            unpause();
+        }
+
+        return result;
+    }
+
+    kernel::snapshot_error system_impl::capture_state(session_state &state) {
+        kernel::snapshot_error err = kernel::snapshot_error::none;
+        dispatch::host_state host;
+
+        if (dispatcher_) {
+            host = dispatcher_->save_host_state();
+        }
+
+        auto snap = kern_->capture_snapshot(err);
+
+        if (!snap) {
+            return err;
+        }
+
+        std::shared_ptr<dispatch::egl_snapshot> graphics;
+
+        if (dispatcher_ && gdriver) {
+            graphics = dispatcher_->save_graphics();
+
+            if (!graphics) {
+                return kernel::snapshot_error::unsupported;
+            }
+        }
+
+        state = { std::move(snap), std::move(host), std::move(graphics) };
+        return err;
+    }
+
+    bool system_impl::apply_state(const session_state &state) {
+        if (!dispatcher_) {
+            return true;
+        }
+
+        dispatcher_->restore_host_state(state.host_, adriver);
+        return !state.graphics_ || dispatcher_->get_egl_controller().restore_snapshot(*state.graphics_);
+    }
+
+    void system_impl::drop_states(const bool driver_alive) {
+        std::deque<saved_state> dropped;
+
+        {
+            const std::lock_guard<std::mutex> guard(states_mut_);
+            dropped.swap(states_);
+        }
+
+        if (!driver_alive) {
+            for (saved_state &state : dropped) {
+                if (state.state_.graphics_) {
+                    state.state_.graphics_->forget_driver();
+                }
+            }
+        }
+    }
+
+    void system_impl::capture_thumbnail(system::state_info &info) {
+        static constexpr int THUMBNAIL_MAX_EDGE = 320;
+
+        if (!kern_ || !gdriver) {
+            return;
+        }
+
+        epoc::screen *scr = nullptr;
+
+        {
+            const std::lock_guard<kernel_system> guard(*kern_);
+            window_server *winserv = reinterpret_cast<window_server *>(kern_->get_by_name<service::server>(
+                get_winserv_name_by_epocver(kern_->get_epoc_version())));
+
+            scr = winserv ? winserv->get_current_focus_screen() : nullptr;
+        }
+
+        if (!scr || !scr->screen_texture) {
+            return;
+        }
+
+        const eka2l1::vec2 size = scr->current_mode().size * scr->display_scale_factor;
+
+        if ((size.x <= 0) || (size.y <= 0)) {
+            return;
+        }
+
+        std::vector<std::uint8_t> pixels(static_cast<std::size_t>(size.x) * size.y * 4);
+
+        if (!drivers::read_bitmap(gdriver, scr->screen_texture, eka2l1::point(0, 0), size, 32, pixels.data())) {
+            return;
+        }
+
+        const int factor = (std::max(size.x, size.y) + THUMBNAIL_MAX_EDGE - 1) / THUMBNAIL_MAX_EDGE;
+        const int width = size.x / factor;
+        const int height = size.y / factor;
+
+        if ((width <= 0) || (height <= 0)) {
+            return;
+        }
+
+        auto thumbnail = std::make_shared<std::vector<std::uint8_t>>(static_cast<std::size_t>(width) * height * 4);
+
+        for (int y = 0; y < height; y++) {
+            for (int x = 0; x < width; x++) {
+                std::uint32_t sums[3] = {};
+
+                for (int sy = 0; sy < factor; sy++) {
+                    const std::uint8_t *src = pixels.data() + ((static_cast<std::size_t>(y) * factor + sy) * size.x + x * factor) * 4;
+
+                    for (int sx = 0; sx < factor; sx++, src += 4) {
+                        sums[0] += src[0];
+                        sums[1] += src[1];
+                        sums[2] += src[2];
+                    }
+                }
+
+                std::uint8_t *dest = thumbnail->data() + (static_cast<std::size_t>(y) * width + x) * 4;
+                for (int c = 0; c < 3; c++) {
+                    dest[c] = static_cast<std::uint8_t>(sums[c] / (factor * factor));
+                }
+
+                // The screen texture's alpha is not meaningful
+                dest[3] = 0xFF;
+            }
+        }
+
+        info.thumbnail = std::move(thumbnail);
+        info.thumbnail_width = width;
+        info.thumbnail_height = height;
+    }
+
+    kernel::snapshot_error system_impl::save_state() {
+        system::state_info info{};
+
+        // Before freezing, since the readback waits for the graphics thread
+        capture_thumbnail(info);
+
+        std::deque<saved_state> dropped;
+
+        const kernel::snapshot_error result = while_frozen([&]() {
+            session_state state;
+            const kernel::snapshot_error err = capture_state(state);
+
+            if (err != kernel::snapshot_error::none) {
+                return err;
+            }
+
+            LOG_INFO(SYSTEM, "State saved, {} KB", state.kernel_->memory_size() / 1024);
+
+            info.id = next_state_id_++;
+            info.save_time = static_cast<std::int64_t>(std::time(nullptr));
+
+            const std::lock_guard<std::mutex> guard(states_mut_);
+            states_.push_back({ std::move(state), std::move(info) });
+
+            while (states_.size() > state_capacity_) {
+                dropped.push_back(std::move(states_.front()));
+                states_.pop_front();
+            }
+
+            return err;
+        });
+
+        // Freed outside the lock, as releasing graphics objects waits for the graphics thread
+        dropped.clear();
+        return result;
+    }
+
+    kernel::snapshot_error system_impl::load_snapshot(const session_state target) {
+        if (!target.kernel_) {
+            return kernel::snapshot_error::stale;
+        }
+
+        if (dispatcher_ && target.graphics_ && !dispatcher_->get_egl_controller().can_restore(*target.graphics_)) {
+            return kernel::snapshot_error::objects_changed;
+        }
+
+        // Only to go back to if the graphics state can't follow
+        session_state undo;
+        kernel::snapshot_error err = capture_state(undo);
+
+        if (err != kernel::snapshot_error::none) {
+            return err;
+        }
+
+        err = kern_->restore_snapshot(*target.kernel_);
+
+        if (err == kernel::snapshot_error::none) {
+            if (!apply_state(target)) {
+                LOG_ERROR(SYSTEM, "The graphics state can't be restored, going back");
+
+                if ((kern_->restore_snapshot(*undo.kernel_) != kernel::snapshot_error::none) || !apply_state(undo)) {
+                    LOG_ERROR(SYSTEM, "The state before the load can't be restored either");
+                }
+
+                return kernel::snapshot_error::unsupported;
+            }
+        }
+
+        return err;
+    }
+
+    kernel::snapshot_error system_impl::load_state(const std::uint64_t id) {
+        std::deque<saved_state> dropped;
+
+        const kernel::snapshot_error result = while_frozen([&]() {
+            const auto find = [this, id]() {
+                return std::find_if(states_.begin(), states_.end(), [id](const saved_state &state) {
+                    return state.info_.id == id;
+                });
+            };
+
+            auto target = find();
+
+            if (target == states_.end()) {
+                return kernel::snapshot_error::stale;
+            }
+
+            const kernel::snapshot_error err = load_snapshot(target->state_);
+
+            if (err == kernel::snapshot_error::none) {
+                const std::lock_guard<std::mutex> guard(states_mut_);
+                target = find();
+
+                std::move(std::next(target), states_.end(), std::back_inserter(dropped));
+                states_.erase(std::next(target), states_.end());
+            }
+
+            return err;
+        });
+
+        dropped.clear();
+        return result;
+    }
+
+    std::vector<system::state_info> system_impl::list_states() const {
+        const std::lock_guard<std::mutex> guard(states_mut_);
+        std::vector<system::state_info> infos;
+
+        for (const saved_state &state : states_) {
+            infos.push_back(state.info_);
+        }
+
+        return infos;
     }
 
     int system_impl::loop() {
@@ -1457,6 +1775,8 @@ namespace eka2l1 {
         kern_->unregister_ldd_factory_request_callback(ldd_request_load_callback_handle_);
         kern_->unregister_breakpoint_hit_callback(gdb_stub_breakpoint_callback_handle_);
 
+        drop_states(true);
+
         if (dispatcher_) {
             dispatcher_->shutdown(gdriver);
         }
@@ -1640,6 +1960,22 @@ namespace eka2l1 {
 
     bool system::unpause() {
         return impl->unpause();
+    }
+
+    kernel::snapshot_error system::save_state() {
+        return impl->save_state();
+    }
+
+    kernel::snapshot_error system::load_state(const std::uint64_t id) {
+        return impl->load_state(id);
+    }
+
+    std::vector<system::state_info> system::list_states() const {
+        return impl->list_states();
+    }
+
+    void system::set_state_capacity(const std::size_t capacity) {
+        impl->set_state_capacity(capacity);
     }
 
     memory_system *system::get_memory_system() {

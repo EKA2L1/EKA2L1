@@ -17,6 +17,7 @@
  * along with this program. If not, see <http://www.gnu.org/licenses/>.
  */
 
+#include <kernel/state_archive.h>
 #include <services/fbs/fbs.h>
 #include <services/window/classes/bitmap.h>
 #include <services/window/window.h>
@@ -67,5 +68,10 @@ namespace eka2l1::epoc {
         }
 
         return quit;
+    }
+
+    void wsbitmap::snapshot_state(kernel::state_archive &ar) {
+        window_client_obj::snapshot_state(ar);
+        ar(bitmap_, parent_);
     }
 }

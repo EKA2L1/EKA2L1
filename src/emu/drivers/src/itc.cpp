@@ -57,6 +57,19 @@ namespace eka2l1::drivers {
         return reinterpret_cast<std::uint64_t>(copy);
     }
 
+    bool copy_objects(graphics_driver *driver, std::vector<object_copy> &copies) {
+        if (copies.empty()) {
+            return true;
+        }
+
+        command cmd;
+        cmd.opcode_ = graphics_driver_copy_objects;
+        cmd.data_[0] = reinterpret_cast<std::uint64_t>(copies.data());
+        cmd.data_[1] = copies.size();
+
+        return send_sync_command(driver, cmd) == 0;
+    }
+
     drivers::handle create_bitmap(graphics_driver *driver, const eka2l1::vec2 &size, const std::uint32_t bpp, const std::uint32_t depth_bits) {
         drivers::handle handle_num = 0;
 

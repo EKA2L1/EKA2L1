@@ -85,6 +85,37 @@ namespace eka2l1::dispatch {
         CAMERA_IMAGE_STACK_VIEWFINDER_FRAME
     };
 
+    struct dsp_medium_state {
+        epoc::notify_info notify_;
+        drivers::finish_callback notify_callback_;
+        std::uint32_t volume_ = 0;
+        bool playing_ = false;
+
+        // Streams
+        std::uint32_t freq_ = 0;
+        std::uint32_t channels_ = 0;
+        drivers::four_cc format_ = 0;
+        std::uint64_t samples_played_ = 0;
+        std::uint64_t samples_copied_ = 0;
+
+        // Players
+        std::string source_url_;
+        std::shared_ptr<epoc::rw_des_stream> source_buffer_;
+        std::uint64_t source_id_ = 0;
+        std::uint64_t position_us_ = 0;
+        std::uint32_t repeat_times_ = 0;
+        std::uint32_t trailing_silence_us_ = 0;
+
+        // Tones
+        tone_program program_;
+        std::int32_t tone_repeats_ = 0;
+        std::uint64_t tone_trailing_silence_us_ = 0;
+        std::int32_t dtmf_tone_on_us_ = 0;
+        std::uint32_t dtmf_tone_off_us_ = 0;
+        std::uint32_t dtmf_pause_us_ = 0;
+        std::uint32_t play_generation_ = 0;
+    };
+
     struct dsp_medium {
     protected:
         dsp_manager *manager_;
@@ -119,6 +150,14 @@ namespace eka2l1::dispatch {
 
         virtual std::uint32_t max_volume() const = 0;
         virtual void volume(const std::uint32_t volume) = 0;
+
+        virtual void save_state(dsp_medium_state &state) = 0;
+
+        // The output must be suspended.
+        virtual void restore_state(const dsp_medium_state &state, drivers::audio_driver *driver) = 0;
+
+        // Falls silent and forgets the guest's request; a snapshot may still bring the medium back.
+        virtual void retire() = 0;
     };
 
     struct dsp_epoc_stream : public dsp_medium {
@@ -129,6 +168,10 @@ namespace eka2l1::dispatch {
 
         explicit dsp_epoc_stream(std::unique_ptr<drivers::dsp_stream> &stream, dsp_manager *manager);
         ~dsp_epoc_stream() override;
+
+        void save_state(dsp_medium_state &state) override;
+        void restore_state(const dsp_medium_state &state, drivers::audio_driver *driver) override;
+        void retire() override;
 
         void volume(const std::uint32_t volume) override;
         std::uint32_t max_volume() const override;
@@ -144,8 +187,12 @@ namespace eka2l1::dispatch {
 
     struct dsp_epoc_player : public dsp_medium {
     public:
-        std::unique_ptr<epoc::rw_des_stream> custom_stream_;
+        std::shared_ptr<epoc::rw_des_stream> custom_stream_;
         std::unique_ptr<drivers::player> impl_;
+
+        // Empty when the source is the custom stream. The ID changes each time a source is opened.
+        std::string source_url_;
+        std::uint64_t source_id_ = 0;
 
         std::uint32_t flags_;
 
@@ -165,6 +212,13 @@ namespace eka2l1::dispatch {
 
         explicit dsp_epoc_player(dsp_manager *manager, const std::uint32_t init_flags);
         ~dsp_epoc_player() override;
+
+        bool open_url(drivers::audio_driver *driver, const std::string &url);
+        bool open_buffer(drivers::audio_driver *driver, const std::shared_ptr<epoc::rw_des_stream> &buffer);
+
+        void save_state(dsp_medium_state &state) override;
+        void restore_state(const dsp_medium_state &state, drivers::audio_driver *driver) override;
+        void retire() override;
 
         bool open_record_clip(const eka2l1::host_path &file_path);
 
@@ -207,6 +261,10 @@ namespace eka2l1::dispatch {
         explicit dsp_epoc_tone(dsp_manager *manager);
         ~dsp_epoc_tone() override;
 
+        void save_state(dsp_medium_state &state) override;
+        void restore_state(const dsp_medium_state &state, drivers::audio_driver *driver) override;
+        void retire() override;
+
         // Sound is best effort: without an output stream the tone still lasts as long, silently.
         void play(drivers::audio_driver *driver);
         void stop();
@@ -220,6 +278,15 @@ namespace eka2l1::dispatch {
         std::uint32_t volume() const override {
             return dsp_medium::volume();
         }
+    };
+
+    struct host_state {
+        // Slots of the manager, and what each held medium was doing
+        std::vector<std::shared_ptr<dsp_medium>> mediums_;
+        std::vector<dsp_medium_state> medium_states_;
+
+        std::map<std::uint32_t, epoc::notify_info> videos_;
+        std::map<std::uint64_t, epoc::notify_info> vsyncs_;
     };
 
     struct dsp_epoc_audren_sema {
@@ -276,6 +343,10 @@ namespace eka2l1::dispatch {
         }
 
         bool remove_object(const object_manager<dsp_medium>::handle handle) {
+            if (dsp_medium *medium = mediums_.get_object(handle)) {
+                medium->retire();
+            }
+
             return mediums_.remove_object(handle);
         }
 
@@ -286,10 +357,18 @@ namespace eka2l1::dispatch {
          * \param   out         Vector the detached mediums are appended to.
          */
         void detach_objects_of_process(const std::uint64_t process_id,
-            std::vector<std::unique_ptr<dsp_medium>> &out) {
+            std::vector<std::shared_ptr<dsp_medium>> &out) {
             mediums_.detach_objects_if([process_id](const dsp_medium &medium) {
                 return medium.owner_process_id() == process_id;
             }, out);
+        }
+
+        std::vector<std::shared_ptr<dsp_medium>> mediums() {
+            return mediums_.objects();
+        }
+
+        void mediums(const std::vector<std::shared_ptr<dsp_medium>> &objs) {
+            mediums_.objects(objs);
         }
 
         dsp_epoc_audren_sema *audio_renderer_semaphore() {
@@ -325,6 +404,9 @@ namespace eka2l1::dispatch {
 
         void wait_vsync(std::uint64_t delay_us, epoc::notify_info &info);
         void cancel_wait_vsync(const epoc::notify_info &info);
+
+        std::map<std::uint64_t, epoc::notify_info> vsync_notifies();
+        void vsync_notifies(const std::map<std::uint64_t, epoc::notify_info> &notifies);
 
         drivers::handle transfer_data_to_texture(drivers::graphics_driver *drv, drivers::graphics_command_builder &builder,
             std::int32_t screen_index, std::uint8_t *data, eka2l1::vec2 size, std::int32_t format);
@@ -379,7 +461,7 @@ namespace eka2l1::dispatch {
 
         // Mediums whose owner process died, waiting to be destroyed on the emulation thread.
         // See on_process_exit() for why the destruction can not happen where they are orphaned.
-        std::vector<std::unique_ptr<dsp_medium>> mediums_pending_destroy_;
+        std::vector<std::shared_ptr<dsp_medium>> mediums_pending_destroy_;
         std::mutex mediums_pending_destroy_lock_;
         std::atomic<bool> has_mediums_pending_destroy_;
 
@@ -454,6 +536,13 @@ namespace eka2l1::dispatch {
          * enough that several retries in a row miss, which drains the ring buffer.
          */
         void defer_stream_buffer_notify(const std::uint32_t stream_handle);
+
+        // Kernel lock held, emulation frozen. The restore follows the kernel's own.
+        host_state save_host_state();
+        void restore_host_state(const host_state &state, drivers::audio_driver *driver);
+
+        // Same conditions. Null if what the guest runs can't be captured.
+        std::shared_ptr<egl_snapshot> save_graphics();
 
         dsp_manager &get_dsp_manager() {
             return dsp_manager_;

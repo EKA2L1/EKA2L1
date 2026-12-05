@@ -45,6 +45,11 @@ namespace eka2l1::kernel {
         primary_thread->set_process_permanent(true);
     }
 
+    void guomen_process::snapshot_state(state_archive &ar) {
+        process::snapshot_state(ar);
+        ar(ran_requested);
+    }
+
     bool guomen_process::run() {
         if (ran_requested) {
             return true;

@@ -246,6 +246,8 @@ namespace eka2l1 {
         void fetch(service::ipc_context *ctx) override;
 
         fbsfont *get_font_object(service::ipc_context *ctx);
+
+        void snapshot_state(kernel::state_archive &ar) override;
     };
 
     struct fbsfont : public fbsobj {
@@ -265,10 +267,15 @@ namespace eka2l1 {
         std::map<std::uint32_t, tf_table_info> font_tables;
 
         explicit fbsfont()
-            : fbsobj(fbsobj_kind::font) {
+            : fbsobj(fbsobj_kind::font)
+            , serv(nullptr) {
         }
 
         ~fbsfont() override;
+
+        void snapshot_state(kernel::state_archive &ar) override;
+        void on_retire() override;
+        void on_discard() override;
     };
 
     struct fbsbitmap : public fbsobj {
@@ -293,6 +300,10 @@ namespace eka2l1 {
         }
 
         ~fbsbitmap() override;
+
+        void snapshot_state(kernel::state_archive &ar) override;
+        void on_retire() override;
+        void on_discard() override;
 
         fbsbitmap *final_clean();
 
@@ -419,6 +430,8 @@ namespace eka2l1 {
         ~fbs_server() override;
 
         service::uid init();
+
+        void snapshot_state(kernel::state_archive &ar) override;
 
         /**
          * \brief   Resolve the Color256 table from the ROM's palette or GDI library.

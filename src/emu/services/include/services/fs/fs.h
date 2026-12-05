@@ -31,6 +31,7 @@
 #include <atomic>
 #include <clocale>
 #include <memory>
+#include <optional>
 #include <regex>
 #include <unordered_map>
 
@@ -88,7 +89,21 @@ namespace eka2l1 {
 
         kernel::uid process{ 0 };
 
+        struct reopen_info {
+            guest_path path;
+            int mode;
+            std::uint64_t position;
+        };
+
+        // Set while loading a snapshot, until the files are back to what they were
+        std::optional<reopen_info> reopen;
+
         void deref() override;
+        void snapshot_state(kernel::state_archive &ar) override;
+        void on_retire() override;
+        void on_discard() override;
+
+        void reopen_file(io_system *io);
         ~fs_node() override;
     };
 
@@ -117,11 +132,13 @@ namespace eka2l1 {
         guest_path ss_path;
 
         fs_node *get_file_node(const int handle) {
-            return dynamic_cast<fs_node *>(obj_table_.get_raw(handle));
+            fs_node *node = dynamic_cast<fs_node *>(obj_table_.get_raw(handle));
+            return (node && node->vfs_node) ? node : nullptr;
         }
 
         explicit fs_server_client(service::typical_server *srv, kernel::uid suid, epoc::version client_version, kernel::thread *own_thr);
         void fetch(service::ipc_context *ctx) override;
+        void snapshot_state(kernel::state_archive &ar) override;
 
         void generic_close(service::ipc_context *ctx);
 
@@ -347,6 +364,8 @@ namespace eka2l1 {
     public:
         explicit fs_server(system *sys);
         ~fs_server() override;
+
+        void snapshot_state(kernel::state_archive &ar) override;
 
         service::uid get_owner_secure_uid() const override {
             return 0x100039E3;

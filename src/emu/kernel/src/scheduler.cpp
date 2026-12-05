@@ -52,7 +52,7 @@ namespace eka2l1::kernel {
                 if (thr && thr->get_exit_type() == entity_exit_type::pending) {
                     thr->notify_sleep(0);
                 }
-            });
+            }, true);
         }
 
         // !!!
@@ -331,6 +331,37 @@ namespace eka2l1::kernel {
         kern->prepare_reschedule();
 
         return true;
+    }
+
+    void thread_scheduler::snapshot_state(state_archive &ar) {
+        ar(readys, ready_mask, crr_thread, crr_process);
+    }
+
+    void thread_scheduler::save_current_context() {
+        if (crr_thread) {
+            run_core->save_context(crr_thread->ctx);
+        }
+    }
+
+    void thread_scheduler::reload_current_context() {
+        if (crr_process && crr_process->get_mem_model()) {
+            if (!core_mmu) {
+                core_mmu = kern->get_memory_system()->get_mmu(run_core);
+            }
+
+            const mem::asid id = crr_process->get_mem_model()->address_space_id();
+            core_mmu->set_current_addr_space(id);
+            run_core->set_asid(id);
+        }
+
+        run_core->flush_tlb();
+        run_core->clear_instruction_cache();
+
+        if (crr_thread) {
+            run_core->load_context(crr_thread->ctx);
+        }
+
+        stop_idling();
     }
 
     void thread_scheduler::unschedule(kernel::thread *thr) {

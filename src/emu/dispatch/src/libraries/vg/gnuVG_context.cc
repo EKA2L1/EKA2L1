@@ -20,6 +20,7 @@
 #include <algorithm>
 #include <cstring>
 #include <limits>
+#include <set>
 #include <string.h>
 
 #include <dispatch/libraries/vg/consts.h>
@@ -234,6 +235,130 @@ namespace gnuVG {
 		if (pending_changes & BLEND_MODE_CHANGED) {
 			sync_blend_mode();
 		}
+
+		pending_changes = 0;
+	}
+
+	bool Context::is_registered(Object *object) {
+		auto o = objects.find(object->get_handle());
+		return (o != objects.end()) && (o->second.get() == object);
+	}
+
+	void Context::release_framebuffer_links(FrameBuffer &framebuffer) {
+		if (framebuffer.framebuffer) {
+			framebuffer_pool.push(framebuffer.framebuffer);
+		}
+
+		if (framebuffer.stencil_buffer) {
+			texture_pool.push(framebuffer.stencil_buffer);
+		}
+
+		framebuffer.framebuffer = 0;
+		framebuffer.stencil_buffer = 0;
+	}
+
+	void Context::snapshot_framebuffer(eka2l1::kernel::state_archive &ar, FrameBuffer &framebuffer) {
+		bool has_color = (framebuffer.color_buffer != 0);
+		ar(framebuffer.width, framebuffer.height, framebuffer.scale_factor, framebuffer.format, has_color);
+
+		if (!ar.loading()) {
+			return;
+		}
+
+		// The color texture may get another size or backing object, so it is linked again on the next use
+		release_framebuffer_links(framebuffer);
+
+		if (!has_color && framebuffer.color_buffer) {
+			texture_pool.push(framebuffer.color_buffer);
+			framebuffer.color_buffer = 0;
+		}
+	}
+
+	void Context::snapshot_state(eka2l1::kernel::state_archive &ar) {
+		egl_context::snapshot_state(ar);
+
+		// The archive shares ownership, so what it knows of is never freed while the snapshot is around
+		auto saved_objects = objects;
+		auto saved_cleanups = cleanup_lists;
+		ar(saved_objects, saved_cleanups, idalloc);
+
+		if (ar.loading()) {
+			std::set<Object *> saved;
+
+			for (auto &obj: saved_objects)
+				saved.insert(obj.second.get());
+			for (auto &obj: saved_cleanups)
+				saved.insert(obj.get());
+
+			// Whatever was created since is freed once nothing refers to it
+			std::vector<std::shared_ptr<Object>> cleanups = saved_cleanups;
+
+			for (auto &obj: objects)
+				if (!saved.count(obj.second.get()))
+					cleanups.push_back(obj.second);
+			for (auto &obj: cleanup_lists)
+				if (!saved.count(obj.get()))
+					cleanups.push_back(obj);
+
+			objects = std::move(saved_objects);
+			cleanup_lists = std::move(cleanups);
+		}
+
+		for (auto &obj: objects)
+			obj.second->snapshot_state(ar);
+		for (std::size_t i = 0; i < saved_cleanups.size(); i++)
+			cleanup_lists[i]->snapshot_state(ar);
+
+		ar(active_pipeline, pipeline_mode, blend_mode, image_mode, last_error, user_matrix, conversion_matrix,
+			matrix, pre_translation, bounding_box[0], bounding_box[1], bounding_box_was_reset, glyph_origin,
+			dash_pattern, stroke_width, stroke_dash_phase, stroke_dash_phase_reset, miter_limit, cap_style,
+			join_style, clear_color, default_fill_paint, default_stroke_paint, fill_paint, stroke_paint,
+			do_color_transform, color_transform_scale, color_transform_bias, scissor_vertices,
+			scissor_triangles, nr_active_scissors, scissors_are_active, mask_is_active);
+
+		for (FrameBuffer *framebuffer: { &mask, &temporary_a, &temporary_b })
+			snapshot_framebuffer(ar, *framebuffer);
+
+		if (ar.loading()) {
+			active_shader = nullptr;
+			current_framebuffer = &screen_buffer;
+			framebuffer_storage = {};
+		}
+	}
+
+	std::vector<eka2l1::drivers::handle *> Context::snapshot_textures() {
+		std::vector<eka2l1::drivers::handle *> textures{ &mask.color_buffer, &temporary_a.color_buffer, &temporary_b.color_buffer };
+		std::set<eka2l1::drivers::handle *> visited;
+
+		auto visit = [&](Object &object) {
+			// Child images share the texture of their parent
+			eka2l1::drivers::handle *texture = object.snapshot_texture();
+
+			if (texture && visited.insert(texture).second)
+				textures.push_back(texture);
+		};
+
+		for (auto &obj: objects)
+			visit(*obj.second);
+		for (auto &obj: cleanup_lists)
+			visit(*obj);
+
+		return textures;
+	}
+
+	void Context::on_restored(eka2l1::dispatch::egl_controller &controller, eka2l1::drivers::graphics_driver *driver) {
+		GraphicState state;
+		state.driver = driver;
+		state.shaderman = &controller.get_vg_shaderman();
+
+		screen_buffer.framebuffer = draw_surface_->handle_;
+		screen_buffer.color_buffer = draw_surface_->handle_;
+
+		init_context_state();
+
+		// Forces the viewport, the matrices and the scissors to be set up again
+		buffer_width = buffer_height = 0;
+		render_to_framebuffer(state, &screen_buffer);
 
 		pending_changes = 0;
 	}
@@ -2060,7 +2185,7 @@ namespace gnuVG {
 				return false;
 			}
 
-			cmd_builder_.recreate_texture(target->color_buffer, 2, 0, in_format, internal_format, dtype, nullptr, 0,
+			cmd_builder_.recreate_texture(target->color_buffer, 2, 0, internal_format, in_format, dtype, nullptr, 0,
 				eka2l1::vec3(target->width, target->height, 0) * draw_surface_->current_scale_);
 
 			target->scale_factor = draw_surface_->current_scale_;
@@ -2117,6 +2242,7 @@ namespace gnuVG {
 	}
 
 	void Context::render_to_framebuffer(const GraphicState &state, FrameBuffer* framebuffer) {
+		const FrameBuffer *previous_framebuffer = current_framebuffer;
 		current_framebuffer = framebuffer == nullptr ? (&screen_buffer) : framebuffer;
 
 		if ((framebuffer != &screen_buffer) && !link_buffers_for_framebuffer_and_scale(state, framebuffer)) {
@@ -2136,8 +2262,15 @@ namespace gnuVG {
 		if(current_framebuffer->width ==
 		   buffer_width &&
 		   current_framebuffer->height ==
-		   buffer_height)
+		   buffer_height) {
+			// Every framebuffer has its own stencil
+			if ((current_framebuffer != previous_framebuffer) && scissors_are_active && (nr_active_scissors > 0)) {
+				render_scissors(state);
+				pending_changes &= ~(SCISSOR_OPTION_CHANGED | SCISSOR_RECTS_CHANGED);
+			}
+
 			return; // we can stop here - all is same from here
+		}
 
 		buffer_width = current_framebuffer->width;
 		buffer_height = current_framebuffer->height;

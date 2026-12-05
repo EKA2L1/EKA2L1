@@ -292,6 +292,10 @@ namespace eka2l1::epoc {
             return client_thread;
         }
 
+        void snapshot_state(kernel::state_archive &ar);
+        void snapshot_shape(std::vector<std::uint64_t> &shape) const;
+        void on_snapshot_restored();
+
         std::uint32_t queue_redraw(epoc::canvas_base *user, const eka2l1::rect &redraw_rect);
 
         std::uint32_t queue_event(const event &evt) {
@@ -459,9 +463,21 @@ namespace eka2l1 {
         void make_mouse_event(drivers::input_event &driver_evt_, epoc::event &guest_evt_, epoc::screen *scr);
         bool update_pointer_position(const epoc::event &guest_evt_);
 
+        struct replaced_screen_state {
+            int mode;
+            epoc::window_group *focus;
+        };
+
+        std::vector<replaced_screen_state> replaced_screen_states_;
+        std::vector<epoc::window_server_client *> sorted_clients() const;
+
     public:
         explicit window_server(system *sys);
         ~window_server();
+
+        void snapshot_state(kernel::state_archive &ar) override;
+        void snapshot_shape(std::vector<std::uint64_t> &shape) const override;
+        void on_snapshot_restored() override;
 
         void map_direct_framebuffer(epoc::screen *scr);
 

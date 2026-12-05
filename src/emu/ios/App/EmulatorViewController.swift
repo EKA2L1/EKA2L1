@@ -256,7 +256,15 @@ private final class PeripheralInputBridge {
         lock.unlock()
 
         if let event {
-            EKA2L1Bridge.submitRawKey(event.0, pressed: event.1)
+            submit(event.0, pressed: event.1)
+        }
+    }
+
+    private func submit(_ scan: UInt32, pressed: Bool) {
+        if !HostScan.all.contains(scan) {
+            EKA2L1Bridge.submitRawKey(scan, pressed: pressed)
+        } else if pressed {
+            NotificationCenter.default.post(name: .eka2l1StateHotkey, object: nil, userInfo: ["scan": scan])
         }
     }
 
@@ -275,7 +283,7 @@ private final class PeripheralInputBridge {
         lock.unlock()
 
         for scan in released.values {
-            EKA2L1Bridge.submitRawKey(scan, pressed: false)
+            submit(scan, pressed: false)
         }
     }
 }

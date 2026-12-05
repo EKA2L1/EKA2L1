@@ -26,6 +26,11 @@
 #include <QMap>
 #include <QPushButton>
 
+static constexpr const char *SAVE_STATE_SHORTCUT_SETTING = "saveStateShortcut";
+static constexpr const char *LOAD_LATEST_STATE_SHORTCUT_SETTING = "loadLatestStateShortcut";
+static constexpr const char *SAVE_STATE_DEFAULT_SHORTCUT = "F5";
+static constexpr const char *LOAD_LATEST_STATE_DEFAULT_SHORTCUT = "F8";
+
 namespace Ui {
     class settings_dialog;
 }
@@ -160,6 +165,7 @@ signals:
     void minimum_display_size_change();
     void window_title_setting_changed();
     void hide_system_apps_changed();
+    void state_shortcuts_changed();
 
 public:
     explicit settings_dialog(QWidget *parent, eka2l1::system *sys, eka2l1::drivers::emu_controller *controller,
@@ -173,6 +179,7 @@ public:
     QString active_upscale_shader() const;
 
 private:
+    void setup_state_shortcut_editors();
     Ui::settings_dialog *ui_;
 };
 

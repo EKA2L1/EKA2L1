@@ -25,6 +25,10 @@
 #include <string>
 #include <vector>
 
+namespace eka2l1::kernel {
+    class state_archive;
+}
+
 namespace eka2l1::epoc {
     class object_container;
 
@@ -45,6 +49,15 @@ namespace eka2l1::epoc {
 
         virtual void ref();
         virtual void deref();
+
+        /** @brief Save or load the fields that change while the guest runs. */
+        virtual void snapshot_state(kernel::state_archive &ar) {}
+
+        /** @brief Give back what the object owns, but stay loadable: a snapshot still refers to it. */
+        virtual void on_retire() {}
+
+        /** @brief Forget what the object owns: guest memory is already the one of an older snapshot. */
+        virtual void on_discard() {}
     };
 
     class object_container {
@@ -77,6 +90,11 @@ namespace eka2l1::epoc {
 
         ref_count_object *operator[](handle obj_handle) {
             return get_raw(obj_handle);
+        }
+
+        template <typename A>
+        void snapshot_state(A &ar) {
+            ar(next_instance, objects);
         }
 
         decltype(objects)::iterator begin() {

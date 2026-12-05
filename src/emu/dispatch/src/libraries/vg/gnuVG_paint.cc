@@ -31,6 +31,11 @@ namespace gnuVG {
 		
 	}
 
+	void Paint::snapshot_state(eka2l1::kernel::state_archive &ar) {
+		ar(ptype, color, gradient_parameters, color_ramp_stop_offset, color_ramp_stop_invfactor, color_ramp_stop_color,
+			spread_mode, max_stops, premultiplied, tiling_mode, pattern);
+	}
+
 	void Paint::vgSetColor(VGuint rgba) {
 		color.r = ((rgba >> 24) & 0xff)/255.0f;
 		color.g = ((rgba >> 16) & 0xff)/255.0f;

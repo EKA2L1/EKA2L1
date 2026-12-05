@@ -48,6 +48,10 @@ namespace eka2l1::mem::flexible {
 
     public:
         explicit memory_object(control_base *ctrl, const std::size_t page_count, void *external_host);
+
+        bool is_external() const {
+            return external_;
+        }
         ~memory_object();
 
         void *ptr() {

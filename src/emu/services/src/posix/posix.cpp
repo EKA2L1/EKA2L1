@@ -20,6 +20,8 @@
 
 #include <common/path_types.h>
 #include <services/posix/op.h>
+#include <kernel/state_archive.h>
+#include <vfs/journal.h>
 #include <services/posix/posix.h>
 #include <services/fs/std.h>
 
@@ -123,6 +125,68 @@ namespace eka2l1 {
 
     posix_file_manager::posix_file_manager(io_system *io)
         : io(io) {}
+
+    void posix_file_manager::snapshot_state(kernel::state_archive &ar) {
+        struct saved_file {
+            std::size_t first_fid;
+            guest_path path;
+            int mode;
+            std::uint64_t position;
+            bool readable;
+            bool writable;
+        };
+
+        std::vector<std::optional<saved_file>> saved;
+
+        if (!ar.loading()) {
+            for (const auto &description : files) {
+                if (!description) {
+                    saved.emplace_back();
+                    continue;
+                }
+
+                file *f = description->handle.get();
+                f->flush();
+
+                const auto first = std::find(files.begin(), files.end(), description);
+                saved.push_back(saved_file{ static_cast<std::size_t>(std::distance(files.begin(), first)),
+                    f->file_name(), f->file_mode(), f->tell(), description->readable, description->writable });
+            }
+        }
+
+        ar(saved);
+
+        if (!ar.loading()) {
+            return;
+        }
+
+        files.clear();
+
+        for (const auto &entry : saved) {
+            if (entry && (entry->first_fid < files.size())) {
+                auto shared = files[entry->first_fid];
+                files.push_back(std::move(shared));
+                continue;
+            }
+
+            files.emplace_back();
+
+            if (!entry) {
+                continue;
+            }
+
+            symfile handle = io->open_file(entry->path, entry->mode);
+
+            if (!handle) {
+                LOG_ERROR(SERVICE_POSIX, "Can't reopen {} for a loaded snapshot", entry->path);
+                continue;
+            }
+
+            handle->seek(static_cast<std::int64_t>(entry->position), file_seek_mode::beg);
+            files.back() = std::make_shared<open_file_description>(
+                open_file_description{ std::move(handle), entry->readable, entry->writable });
+        }
+    }
 
     fid posix_file_manager::get_lowest_usable_fid() {
         if (files.size() == MAX_FID) {
@@ -327,6 +391,8 @@ namespace eka2l1 {
             return 0;
         }
 
+        io->journal().touch(files[id - 1]->handle->file_name());
+
         const size_t res = files[id - 1]->handle->write_file(buf, 1, static_cast<std::uint32_t>(len));
 
         if (res == (size_t)-1) {
@@ -336,6 +402,12 @@ namespace eka2l1 {
 
         terrno = 0;
         return res;
+    }
+
+    void posix_server::snapshot_state(kernel::state_archive &ar) {
+        server::snapshot_state(ar);
+        file_manager.snapshot_state(ar);
+        ar(working_dir);
     }
 
     void posix_server::chdir(service::ipc_context &ctx) {
@@ -382,6 +454,7 @@ namespace eka2l1 {
             POSIX_REQUEST_FINISH_WITH_ERR(ctx, EEXIST);
         }
 
+        io->journal().touch(full_new_path);
         const bool created = io->create_directories(full_new_path);
         params->ret = created ? 0 : -1;
 
@@ -408,6 +481,7 @@ namespace eka2l1 {
             POSIX_REQUEST_FINISH_WITH_ERR(ctx, EISDIR);
         }
 
+        io->journal().touch(full_path);
         const bool removed = io->delete_entry(full_path);
         params->ret = removed ? 0 : -1;
         POSIX_REQUEST_FINISH_WITH_ERR(ctx, removed ? 0 : EACCES);
@@ -462,12 +536,14 @@ namespace eka2l1 {
         }
 
         if (temporary) {
+            io->journal().touch(base_dir);
             io->create_directories(base_dir);
         }
 
         // WRITE_MODE uses fopen's truncating/create form. Perform that step once,
         // then reopen read/write so dup() cannot accidentally truncate the file.
         if (!exists || temporary || (posix_open_mode & POSIX_O_TRUNC)) {
+            io->journal().touch(path_u16);
             symfile created = io->open_file(path_u16, WRITE_MODE | BIN_MODE);
             if (!created || !created->close()) {
                 params->ret = -1;

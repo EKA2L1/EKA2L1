@@ -129,6 +129,8 @@ namespace eka2l1::epoc {
         */
         virtual void queue_event(const epoc::event &evt);
 
+        void snapshot_state(kernel::state_archive &ar) override;
+
         /**
          * \brief Walk through window tree, with the root from the current window.
          * 

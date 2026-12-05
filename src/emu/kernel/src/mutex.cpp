@@ -72,6 +72,11 @@ namespace eka2l1 {
             return 0;
         }
 
+        void mutex::snapshot_state(state_archive &ar) {
+            kernel_obj::snapshot_state(ar);
+            ar(lock_count, holding, waits, pendings, suspended, suspend_count);
+        }
+
         void mutex::wait(thread *thr) {
             if (!holding) {
                 holding = thr;

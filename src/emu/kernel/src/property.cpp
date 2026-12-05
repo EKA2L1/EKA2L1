@@ -141,6 +141,18 @@ namespace eka2l1 {
             }
         }
 
+        void property::snapshot_state(kernel::state_archive &ar) {
+            kernel_obj::snapshot_state(ar);
+
+            const std::lock_guard<std::mutex> guard(subscription_queue.lock);
+            ar(first, second, ndata, bindata, data_len, data_type, subscription_queue.underlying_unsafe());
+        }
+
+        void property_reference::snapshot_state(kernel::state_archive &ar) {
+            kernel_obj::snapshot_state(ar);
+            ar(nof_);
+        }
+
         property_reference::property_reference(kernel_system *kern, property *prop)
             : kernel::kernel_obj(kern, "", prop)
             , prop_(prop) {

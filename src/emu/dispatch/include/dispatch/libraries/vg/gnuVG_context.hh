@@ -194,6 +194,7 @@ namespace gnuVG {
 		void render_scissors(const GraphicState &state);
 		void set_scissors_state(const bool enabled);
 		void recreate_buffers(const GraphicState &state);
+		void release_framebuffer_links(FrameBuffer &framebuffer);
 		void delete_framebuffer_data_impl(const FrameBuffer *framebuffer);
 		void sync_blend_mode();
 
@@ -211,6 +212,11 @@ namespace gnuVG {
         void on_surface_changed(eka2l1::drivers::graphics_driver *driver, eka2l1::dispatch::egl_surface *prev_read, eka2l1::dispatch::egl_surface *prev_draw) override;
         void on_draw_surface_resized(eka2l1::drivers::graphics_driver *driver) override;
         void init_context_state() override;
+        void snapshot_state(eka2l1::kernel::state_archive &ar) override;
+        std::vector<eka2l1::drivers::handle *> snapshot_textures() override;
+        void on_restored(eka2l1::dispatch::egl_controller &controller, eka2l1::drivers::graphics_driver *driver) override;
+        void snapshot_framebuffer(eka2l1::kernel::state_archive &ar, FrameBuffer &framebuffer);
+        bool is_registered(Object *object);
 
 		void register_object(std::shared_ptr<Object> object);
 		void forget_object(VGHandle o_handle);

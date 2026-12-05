@@ -35,7 +35,7 @@ namespace eka2l1 {
             obj_type = object_type::sema;
         }
 
-        semaphore::~semaphore() {
+        int semaphore::destroy() {
             while (!waits.empty()) {
                 kernel::thread *thr = waits.top();
                 waits.pop();
@@ -51,6 +51,13 @@ namespace eka2l1 {
                 thr->wait_obj = nullptr;
                 thr->state = thread_state::wait;
             }
+
+            return kernel_obj::destroy();
+        }
+
+        void semaphore::snapshot_state(state_archive &ar) {
+            kernel_obj::snapshot_state(ar);
+            ar(avail_count, waits, suspended, signaling);
         }
 
         void semaphore::cancel_wait(thread *thr) {

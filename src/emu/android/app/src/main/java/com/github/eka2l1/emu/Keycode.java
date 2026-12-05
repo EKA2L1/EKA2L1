@@ -47,4 +47,12 @@ public class Keycode {
     public static final int KEY_EDIT = 0x12;
     public static final int KEY_A = 'A';
     public static final int KEY_SPACE = 0x05;
+
+    // Not guest scan codes: the emulator handles these itself.
+    public static final int HOST_SAVE_STATE = 0x10001;
+    public static final int HOST_LOAD_STATE = 0x10002;
+
+    public static boolean isHostKey(int keyCode) {
+        return keyCode == HOST_SAVE_STATE || keyCode == HOST_LOAD_STATE;
+    }
 }

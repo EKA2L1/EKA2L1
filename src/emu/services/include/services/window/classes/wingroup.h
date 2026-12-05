@@ -82,5 +82,7 @@ namespace eka2l1::epoc {
 
         void queue_message_data(const std::uint8_t *data, const std::size_t data_size);
         void get_message_data(std::uint8_t *data, std::size_t &dest_size);
+
+        void snapshot_state(kernel::state_archive &ar) override;
     };
 }

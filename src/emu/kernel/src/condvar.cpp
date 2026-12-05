@@ -37,7 +37,7 @@ namespace eka2l1::kernel {
         obj_type = object_type::condvar;
 
         timeout_event_ = timing_->register_event(fmt::format("CondVar{}TimeoutEvt", unique_id()),
-            std::bind(&condvar::on_timeout, this, std::placeholders::_1, std::placeholders::_2));
+            std::bind(&condvar::on_timeout, this, std::placeholders::_1, std::placeholders::_2), true);
     }
 
     condvar::~condvar() {
@@ -60,6 +60,11 @@ namespace eka2l1::kernel {
         }
 
         timing_->remove_event(timeout_event_);
+    }
+
+    void condvar::snapshot_state(state_archive &ar) {
+        kernel_obj::snapshot_state(ar);
+        ar(waits, suspended, holding_, timing_out_thrs_);
     }
 
     bool condvar::wait(thread *thr, mutex *mut, const int timeout) {

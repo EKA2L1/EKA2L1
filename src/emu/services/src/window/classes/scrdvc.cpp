@@ -18,6 +18,7 @@
  * along with this program. If not, see <http://www.gnu.org/licenses/>.
  */
 
+#include <kernel/state_archive.h>
 #include <services/window/classes/scrdvc.h>
 #include <services/window/window.h>
 
@@ -424,5 +425,10 @@ namespace eka2l1::epoc {
         }
 
         return quit;
+    }
+
+    void screen_device::snapshot_state(kernel::state_archive &ar) {
+        window_client_obj::snapshot_state(ar);
+        ar(scr, local_screen_mode_, client_pointer_);
     }
 }

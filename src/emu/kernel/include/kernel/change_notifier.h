@@ -23,5 +23,6 @@ namespace eka2l1::kernel {
         void notify_change_requester();
 
         void do_state(common::chunkyseri &seri) override;
+        void snapshot_state(state_archive &ar) override;
     };
 }

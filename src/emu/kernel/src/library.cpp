@@ -94,6 +94,11 @@ namespace eka2l1 {
             return codeseg->attached_report(pr);
         }
 
+        void library::snapshot_state(state_archive &ar) {
+            kernel_obj::snapshot_state(ar);
+            ar(reffed);
+        }
+
         void library::do_state(common::chunkyseri &seri) {
             // TODO
         }

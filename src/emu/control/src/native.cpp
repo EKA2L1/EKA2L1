@@ -18,6 +18,7 @@
 #include <filesystem>
 #include <kernel/kernel.h>
 #include <kernel/process.h>
+#include <kernel/snapshot.h>
 #include <kernel/thread.h>
 #include <mutex>
 #include <package/manager.h>
@@ -608,6 +609,37 @@ namespace eka2l1::control {
                 const bool paused = p[2] == "pause";
                 frontend.pause(paused);
                 return response::from_json({ { "paused", paused } });
+            }
+            if (p.size() >= 3 && p[1] == "emulator" && p[2] == "states" && req.method == "GET") {
+                const auto states = sys().list_states();
+                if (p.size() == 3) {
+                    json::array items;
+                    for (const auto &state : states)
+                        items.push_back({ { "id", state.id }, { "time", state.save_time } });
+                    return response::from_json({ { "states", std::move(items) } });
+                }
+                require(p.size() == 5 && p[4] == "thumbnail", "not_found", "unknown state endpoint", 404);
+                const auto state = std::find_if(states.begin(), states.end(), [&](const auto &s) { return std::to_string(s.id) == p[3]; });
+                require(state != states.end(), "not_found", "no such state", 404);
+                require(state->thumbnail != nullptr, "no_thumbnail", "the state has no thumbnail", 404);
+                return png(*state->thumbnail, state->thumbnail_width, state->thumbnail_height);
+            }
+            if (p.size() == 3 && p[1] == "emulator" && (p[2] == "save-state" || p[2] == "load-state") && req.method == "POST") {
+                const bool save = p[2] == "save-state";
+                std::uint64_t id = 0;
+                if (!save) {
+                    const auto states = sys().list_states();
+                    require(body.contains("id") || !states.empty(), "state_failed", kernel::snapshot_error_to_string(kernel::snapshot_error::stale), 422);
+                    id = body.contains("id") ? static_cast<std::uint64_t>(body["id"].number()) : states.back().id;
+                }
+                auto err = kernel::snapshot_error::busy;
+                frontend.run_blocking([&] {
+                    err = save ? sys().save_state() : sys().load_state(id);
+                });
+                require(err == kernel::snapshot_error::none, "state_failed", kernel::snapshot_error_to_string(err), 422);
+                if (save)
+                    id = sys().list_states().back().id;
+                return response::from_json({ { "id", id } });
             }
             throw api_error(404, "not_found", "unknown endpoint; see GET /v1");
         }

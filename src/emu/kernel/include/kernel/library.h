@@ -30,5 +30,6 @@ namespace eka2l1::kernel {
         }
 
         void do_state(common::chunkyseri &seri) override;
+        void snapshot_state(state_archive &ar) override;
     };
 }

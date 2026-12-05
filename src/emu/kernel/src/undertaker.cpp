@@ -77,6 +77,11 @@ namespace eka2l1::kernel {
         }
     }
 
+    void undertaker::snapshot_state(state_archive &ar) {
+        kernel_obj::snapshot_state(ar);
+        ar(req_info_, thread_handle_);
+    }
+
     void undertaker::do_state(common::chunkyseri &seri) {
         req_info_.do_state(seri);
         thread_handle_.do_state(seri);

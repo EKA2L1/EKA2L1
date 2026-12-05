@@ -55,6 +55,13 @@ namespace eka2l1::epoc {
         bool publish_bitmap(drivers::graphics_driver *driver, drivers::handle source, const eka2l1::vec2 &size);
         drivers::handle prepare(drivers::graphics_driver *driver, drivers::graphics_command_builder &builder);
 
+        // Zero while the content comes from published pixels
+        drivers::handle bitmap() const { return bitmap_ ? handle_ : 0; }
+        drivers::handle &bitmap_slot() { return handle_; }
+
+        // Announces content written to the bitmap by other means
+        void republish(const eka2l1::vec2 &size);
+
         std::uint64_t revision() const { return revision_.load(); }
         std::uint64_t prepared_revision() const { return prepared_revision_; }
         bool streaming() const { return streaming_.load(); }

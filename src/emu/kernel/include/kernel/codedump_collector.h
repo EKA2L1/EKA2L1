@@ -21,6 +21,7 @@
 #pragma once
 
 #include <kernel/codeseg.h>
+#include <kernel/state_archive.h>
 #include <common/linked.h>
 
 namespace eka2l1 {
@@ -56,6 +57,10 @@ namespace eka2l1::kernel {
 
         void add(kernel::codeseg *seg);
         void remove(kernel::codeseg *seg);
+
+        void snapshot_state(state_archive &ar) {
+            ar(attach_list_, in_decease_list_, collected_memory_, in_list_count_);
+        }
 
         void force_clean() {
             clean_impl();

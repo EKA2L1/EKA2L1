@@ -68,5 +68,6 @@ namespace eka2l1::epoc {
     public:
         explicit anim_dll(window_server_client_ptr client, screen *scr, anim_executor_factory *factory);
         bool execute_command(service::ipc_context &context, ws_cmd &cmd) override;
+        void snapshot_shape(std::vector<std::uint64_t> &shape) const override;
     };
 }

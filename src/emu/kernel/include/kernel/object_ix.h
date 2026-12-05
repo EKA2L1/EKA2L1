@@ -33,6 +33,8 @@ namespace eka2l1 {
             special_handle_type special_type;
         };
 
+        class state_archive;
+
         handle_inspect_info inspect_handle(uint32_t handle);
 
         enum class handle_array_owner {
@@ -68,6 +70,7 @@ namespace eka2l1 {
             explicit object_ix(kernel_system *kern, handle_array_owner owner);
 
             void do_state(common::chunkyseri &seri);
+            void snapshot_state(state_archive &ar);
 
             /**
              * @brief Reset the container state to deref all opened objects.

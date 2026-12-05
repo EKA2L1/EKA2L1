@@ -106,7 +106,8 @@ namespace eka2l1::drivers {
         graphics_driver_read_framebuffer,
         graphics_driver_backup_state, // Backup all possible state to a struct
         graphics_driver_restore_state, // Restore previously backup data
-        graphics_driver_copy_framebuffer_to_texture
+        graphics_driver_copy_framebuffer_to_texture,
+        graphics_driver_copy_objects
     };
 
     enum graphics_driver_extension {

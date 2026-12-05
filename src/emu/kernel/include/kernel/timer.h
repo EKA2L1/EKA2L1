@@ -63,7 +63,8 @@ namespace eka2l1 {
         public:
             timer(kernel_system *kern, ntimer *timing, std::string name,
                 kernel::access_type access = access_type::local_access);
-            ~timer();
+            int destroy() override;
+            void snapshot_state(state_archive &ar) override;
 
             bool after(kernel::thread *requester, eka2l1::ptr<epoc::request_status> sts,
                 std::uint64_t us_signal);

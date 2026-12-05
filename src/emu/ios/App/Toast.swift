@@ -2,9 +2,7 @@ import SwiftUI
 
 // Transient status messages (install/boot/uninstall results) shown as a toast
 // that slides up from the bottom of the surface it is attached to and fades out
-// on its own. It replaces the old bottom status-bar text, and is deliberately a
-// plain overlay on the home content: a running app's screen lives in a pushed
-// navigation destination, so nothing ever draws on top of the guest frame.
+// on its own. Home and the running app's screen each have their own.
 
 private let toastDefaultDuration: Double = 3.0
 

@@ -24,6 +24,7 @@
 
 #include <cstdint>
 #include <string>
+#include <vector>
 
 namespace eka2l1 {
     class kernel_system;
@@ -34,6 +35,7 @@ namespace eka2l1 {
 
     namespace kernel {
         class process;
+        class state_archive;
 
         /*! \brief Ownership type for handle */
         enum class owner_type {
@@ -173,6 +175,16 @@ namespace eka2l1 {
             }
 
             virtual void do_state(common::chunkyseri &seri);
+
+            /** @brief Save or load the fields that change while the guest runs. */
+            virtual void snapshot_state(state_archive &ar);
+
+            /**
+             * @brief Describe what a snapshot can not rebuild.
+             *
+             * A snapshot only loads if every object still reports what it did at saving time.
+             */
+            virtual void snapshot_shape(std::vector<std::uint64_t> &shape) const {}
         };
     }
 }

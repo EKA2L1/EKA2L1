@@ -180,6 +180,8 @@ namespace eka2l1::epoc {
         explicit akn_skin_chunk_maintainer(kernel::chunk *shared_chunk, const std::size_t granularity,
             const std::uint32_t flags = 0);
 
+        void snapshot_state(kernel::state_archive &ar);
+
         /**
          * \brief   Get an area's max size
          * 

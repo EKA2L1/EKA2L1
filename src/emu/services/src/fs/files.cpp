@@ -23,7 +23,9 @@
 #include <services/fs/std.h>
 
 #include <kernel/kernel.h>
+#include <kernel/state_archive.h>
 #include <system/epoc.h>
+#include <vfs/journal.h>
 #include <vfs/vfs.h>
 
 #include <common/algorithm.h>
@@ -105,9 +107,7 @@ namespace eka2l1 {
     }
 
     fs_node::~fs_node() {
-        if (temporary) {
-            io_system *io = serv->get_system()->get_io_system();
-
+        if (temporary && vfs_node) {
             if (vfs_node->type == io_component_type::file) { 
                 file *vfs_file = reinterpret_cast<file *>(vfs_node.get());
                 serv->temporary_file_cleanset_.emplace(vfs_file->file_name());
@@ -115,8 +115,70 @@ namespace eka2l1 {
         }
     }
 
+    // Reading along keeps the host from truncating a file opened for writing alone
+    static int get_reopen_mode(const int mode) {
+        return ((mode & WRITE_MODE) && !(mode & APPEND_MODE)) ? (mode | READ_MODE) : mode;
+    }
+
+    void fs_node::snapshot_state(kernel::state_archive &ar) {
+        ar(mix_mode, open_mode, temporary, process);
+
+        if (!ar.loading()) {
+            std::optional<reopen_info> saved;
+
+            if (vfs_node && (vfs_node->type == io_component_type::file)) {
+                file *f = static_cast<file *>(vfs_node.get());
+                f->flush();
+
+                saved = reopen_info{ f->file_name(), get_reopen_mode(f->file_mode()), f->tell() };
+            }
+
+            ar(saved);
+            return;
+        }
+
+        ar(reopen);
+
+        if (reopen) {
+            vfs_node.reset();
+        }
+    }
+
+    void fs_node::reopen_file(io_system *io) {
+        if (!reopen) {
+            return;
+        }
+
+        symfile f = io->open_file(reopen->path, reopen->mode);
+
+        if (f) {
+            f->seek(static_cast<std::int64_t>(reopen->position), file_seek_mode::beg);
+            vfs_node = std::move(f);
+        } else {
+            LOG_ERROR(SERVICE_EFSRV, "Can't reopen {} for a loaded snapshot", reopen->path);
+        }
+
+        reopen.reset();
+    }
+
+    void fs_node::on_retire() {
+        if (!vfs_node || (vfs_node->type != io_component_type::file)) {
+            return;
+        }
+
+        if (temporary) {
+            serv->temporary_file_cleanset_.emplace(static_cast<file *>(vfs_node.get())->file_name());
+        }
+
+        vfs_node.reset();
+    }
+
+    void fs_node::on_discard() {
+        vfs_node.reset();
+    }
+
     void fs_node::deref() {
-        if (vfs_node->type == io_component_type::file) {        
+        if (vfs_node && vfs_node->type == io_component_type::file) {
             file *vfs_file = reinterpret_cast<file *>(vfs_node.get());
             const guest_path filename = vfs_file->file_name();
 
@@ -157,6 +219,7 @@ namespace eka2l1 {
             }
         } while (true);
 
+        io->journal().touch(full_path);
         return io->open_file(full_path, WRITE_MODE | BIN_MODE);
     }
 
@@ -277,6 +340,8 @@ namespace eka2l1 {
 
             return;
         }
+
+        ctx->sys->get_io_system()->journal().touch(f->file_name());
 
         const std::uint64_t prev_pos = f->tell();
 
@@ -458,6 +523,7 @@ namespace eka2l1 {
             return;
         }
 
+        ctx->sys->get_io_system()->journal().touch_move(old_path, new_path_abs);
         bool res = ctx->sys->get_io_system()->rename(old_path, new_path_abs);
 
         if (!res) {
@@ -528,6 +594,8 @@ namespace eka2l1 {
             ctx->complete(epoc::error_access_denied);
             return;
         }
+
+        ctx->sys->get_io_system()->journal().touch(vfs_file->file_name());
 
         std::int32_t write_len = *ctx->get_argument_value<std::int32_t>(1);
         std::int32_t write_pos_provided = *ctx->get_argument_value<std::int32_t>(2);
@@ -633,7 +701,22 @@ namespace eka2l1 {
         }
 
         ~fs_file_mapping() override {
+            release();
+        }
+
+        // The chunk goes away with the mapping, which no snapshot holding it can load past
+        void on_retire() override {
+            release();
+        }
+
+        void release() {
+            if (!chunk_) {
+                return;
+            }
+
             chunk_->get_kernel_object_owner()->destroy(chunk_);
+            chunk_ = nullptr;
+
             source_->deref();
             common::unmap_memory(backing_, size_);
         }
@@ -1051,6 +1134,7 @@ namespace eka2l1 {
             // server reads its schema from C:\private\200009F3\ and only falls back
             // to the ROM copy on KErrNotFound, so it dies on a clean drive.
             if (!io->exist(eka2l1::guest_path{file_dir}) && is_process_own_private_dir(ctx->msg->own_thr->owning_process(), file_dir)) {
+                io->journal().touch(file_dir);
                 io->create_directories(eka2l1::guest_path{file_dir});
             }
 
@@ -1181,6 +1265,10 @@ namespace eka2l1 {
         // TODO
 
         //======================= DO OPEN AND FILL ==========================
+        if (access_mode & WRITE_MODE) {
+            io->journal().touch(name);
+        }
+
         new_node->vfs_node = io->open_file(name, access_mode);
 
         if (!new_node->vfs_node) {

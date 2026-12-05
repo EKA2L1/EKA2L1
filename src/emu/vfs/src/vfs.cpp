@@ -30,6 +30,7 @@
 #include <loader/rom.h>
 #include <mem/mem.h>
 #include <mem/ptr.h>
+#include <vfs/journal.h>
 #include <vfs/vfs.h>
 
 #include <array>
@@ -1198,6 +1199,7 @@ namespace eka2l1 {
 
     io_system::io_system()
         : drive_change_callbacks(io_drive_callback_free_check_func, io_drive_callback_free_func) {
+        journal_ = std::make_unique<file_journal>(*this);
     }
 
     io_system::~io_system() {

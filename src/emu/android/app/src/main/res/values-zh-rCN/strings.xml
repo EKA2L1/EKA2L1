@@ -27,6 +27,15 @@
     <string name="delete_device_title">删除设备？</string>
     <string name="delete_device_message">此设备的数据也将一并删除。应用将重新启动以完成操作。</string>
     <string name="save_log">保存日志</string>
+    <string name="save_state">存档</string>
+    <string name="load_state">读档</string>
+    <string name="state_saved">已存档</string>
+    <string name="state_loaded">已读档</string>
+    <string name="state_list_empty">本次运行还没有存档。</string>
+    <string name="state_error_empty">没有可读取的存档。</string>
+    <string name="state_error_objects_changed">现在无法读档：存档之后游戏打开或关闭过窗口。请回到存档时的画面再试。</string>
+    <string name="state_error_unsupported">此游戏无法存档或读档。</string>
+    <string name="state_error_busy">游戏正忙，请稍后再试。</string>
     <string name="take_screenshot">屏幕截图</string>
     <string name="screenshot">截图</string>
     <string name="take_screenshot_success">截图已保存至 %s！</string>

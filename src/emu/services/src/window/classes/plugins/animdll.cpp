@@ -126,4 +126,17 @@ namespace eka2l1::epoc {
 
         return quit;
     }
+
+    void anim_dll::snapshot_shape(std::vector<std::uint64_t> &shape) const {
+        window_client_obj::snapshot_shape(shape);
+
+        const auto &entries = executors_.entries();
+
+        for (std::size_t i = 0; i < entries.size(); i++) {
+            if (entries[i]) {
+                shape.push_back(i);
+                shape.push_back(reinterpret_cast<std::uintptr_t>(entries[i].get()));
+            }
+        }
+    }
 }

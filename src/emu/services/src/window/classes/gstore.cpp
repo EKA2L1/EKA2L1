@@ -17,6 +17,8 @@
  * along with this program. If not, see <http://www.gnu.org/licenses/>.
  */
 
+#include <optional>
+#include <kernel/state_archive.h>
 #include <services/window/classes/gstore.h>
 #include <services/window/util.h>
 #include <services/window/bitmap_cache.h>
@@ -604,6 +606,70 @@ namespace eka2l1::epoc {
 
         if (cmd.do_swizz_) {
             builder_.set_swizzle(cmd.handle_, cmd.swizz_[0], cmd.swizz_[1], cmd.swizz_[2], cmd.swizz_[3]);
+        }
+    }
+
+    void gdi_store_command_segment::discard(std::unique_ptr<gdi_store_command_segment> &segment) {
+        if (segment) {
+            segment->font_objects_.clear();
+            segment->bitmap_objects_.clear();
+            segment.reset();
+        }
+    }
+
+    std::unique_ptr<gdi_store_command_segment> gdi_store_command_segment::adopt(gdi_store_command_segment_data &&data) {
+        auto segment = std::make_unique<gdi_store_command_segment>();
+        static_cast<gdi_store_command_segment_data &>(*segment) = std::move(data);
+
+        return segment;
+    }
+
+    void snapshot_segment(kernel::state_archive &ar, std::unique_ptr<gdi_store_command_segment> &segment) {
+        std::optional<gdi_store_command_segment_data> data;
+
+        if (!ar.loading() && segment) {
+            data.emplace(*segment);
+        }
+
+        ar(data);
+
+        if (ar.loading()) {
+            gdi_store_command_segment::discard(segment);
+
+            if (data) {
+                segment = gdi_store_command_segment::adopt(std::move(*data));
+            }
+        }
+    }
+
+    void gdi_store_command_collection::snapshot_state(kernel::state_archive &ar) {
+        std::vector<gdi_store_command_segment_data> datas;
+        std::ptrdiff_t current = -1;
+
+        if (!ar.loading()) {
+            for (std::size_t i = 0; i < segments_.size(); i++) {
+                datas.push_back(*segments_[i]);
+
+                if (segments_[i].get() == current_segment_) {
+                    current = static_cast<std::ptrdiff_t>(i);
+                }
+            }
+        }
+
+        ar(datas, current);
+
+        if (ar.loading()) {
+            for (auto &segment : segments_) {
+                gdi_store_command_segment::discard(segment);
+            }
+
+            segments_.clear();
+
+            for (auto &data : datas) {
+                segments_.push_back(gdi_store_command_segment::adopt(std::move(data)));
+            }
+
+            current_segment_ = (current < 0) ? nullptr : segments_[current].get();
         }
     }
 }

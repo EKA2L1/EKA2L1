@@ -74,6 +74,12 @@ namespace eka2l1::mem {
             return host_base_;
         }
 
+        bool is_external() const override {
+            return is_external_host;
+        }
+
+        bool is_page_committed(const std::size_t page_index) override;
+
         const std::size_t committed() const override {
             return committed_;
         }

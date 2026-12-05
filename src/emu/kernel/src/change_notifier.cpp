@@ -78,6 +78,11 @@ namespace eka2l1 {
             req_info_.complete(epoc::error_none);
         }
 
+        void change_notifier::snapshot_state(state_archive &ar) {
+            kernel_obj::snapshot_state(ar);
+            ar(req_info_, changes_);
+        }
+
         void change_notifier::do_state(common::chunkyseri &seri) {
             req_info_.do_state(seri);
             seri.absorb(changes_);

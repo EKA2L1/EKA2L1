@@ -132,6 +132,10 @@ namespace eka2l1::epoc {
         virtual void add_draw_command(gdi_store_command &command);
         virtual void prepare_for_draw() {}
 
+        void snapshot_state(kernel::state_archive &ar) override;
+        // Host pictures of the content are from before the snapshot was loaded.
+        virtual void on_snapshot_restored() {}
+
         void attach_surface(const std::shared_ptr<window_surface> &surface, const surface_configuration &config, bool direct = false);
         void detach_surface(const std::shared_ptr<window_surface> &surface);
         void configure_surface(const std::shared_ptr<window_surface> &surface, const surface_configuration &config);
@@ -286,6 +290,9 @@ namespace eka2l1::epoc {
 
         void add_draw_command(gdi_store_command &command) override;
         void prepare_for_draw() override;
+
+        void snapshot_state(kernel::state_archive &ar) override;
+        void on_snapshot_restored() override;
     };
 
     struct redraw_msg_canvas : public canvas_base {
@@ -312,6 +319,7 @@ namespace eka2l1::epoc {
         void invalidate(const eka2l1::rect &irect);
         void on_activate() override;
         void requeue_pending_redraw() override;
+        void snapshot_state(kernel::state_archive &ar) override;
         void handle_extent_changed(const eka2l1::vec2 &new_size, const eka2l1::vec2 &new_pos) override;
         void add_draw_command(gdi_store_command &command) override;
         bool scroll(eka2l1::rect clip_space, const eka2l1::vec2 offset, eka2l1::rect source_rect) override;

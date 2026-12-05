@@ -32,7 +32,9 @@
 #include <QPointer>
 #include <QProgressDialog>
 #include <QSystemTrayIcon>
+#include <functional>
 #include <memory>
+#include <vector>
 #include <map>
 
 #include <qt/discord_rpc.h>
@@ -55,6 +57,7 @@ namespace eka2l1 {
     class window_server;
 
     namespace kernel {
+        enum class snapshot_error;
         class process;
     }
 
@@ -177,6 +180,8 @@ private slots:
     void on_app_setting_changed();
     void on_another_rotation_triggered(QAction *action);
     void on_pause_toggled(bool checked);
+    void on_load_state_triggered();
+    void on_load_latest_state_triggered();
     void on_package_uninstalled();
     void on_refresh_app_list_requested();
 
@@ -270,6 +275,11 @@ public:
     std::function<void(eka2l1::kernel::process *)> get_process_exit_callback();
 
 private:
+    void setup_state_actions();
+    void refresh_state_actions();
+    void apply_state_shortcuts();
+    void run_state_operation(const std::function<eka2l1::kernel::snapshot_error(eka2l1::system *)> &operation, const QString &success_message);
+
     Ui::main_window *ui_;
     applist_widget *applist_;
     display_widget *displayer_;

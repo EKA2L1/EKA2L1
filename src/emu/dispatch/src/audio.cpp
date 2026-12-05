@@ -42,6 +42,7 @@
 #include <algorithm>
 #include <chrono>
 #include <thread>
+#include <utility>
 
 using namespace std::literals::chrono_literals;
 
@@ -94,6 +95,57 @@ namespace eka2l1::dispatch {
         }
     }
 
+    void dsp_epoc_stream::save_state(dsp_medium_state &state) {
+        state.volume_ = volume();
+        state.playing_ = ll_stream_->is_playing();
+        state.freq_ = ll_stream_->frequency();
+        state.channels_ = ll_stream_->channel_count();
+        state.format_ = ll_stream_->format();
+        state.samples_played_ = ll_stream_->samples_played();
+        state.samples_copied_ = ll_stream_->samples_copied();
+
+        const std::lock_guard<std::mutex> guard(lock_);
+        state.notify_ = copied_info_;
+    }
+
+    void dsp_epoc_stream::restore_state(const dsp_medium_state &state, drivers::audio_driver *driver) {
+        {
+            const std::lock_guard<std::mutex> guard(lock_);
+            copied_info_ = state.notify_;
+        }
+
+        auto *out_stream = dynamic_cast<drivers::dsp_output_stream *>(ll_stream_.get());
+
+        if (!out_stream) {
+            return;
+        }
+
+        // Queued audio is dropped, which makes a started stream ask for more
+        out_stream->stop();
+
+        if (out_stream->format() != state.format_) {
+            out_stream->format(state.format_);
+        }
+
+        out_stream->set_properties(state.freq_, static_cast<std::uint8_t>(state.channels_));
+        volume(state.volume_);
+
+        if (state.playing_) {
+            out_stream->start();
+        }
+
+        out_stream->restore_stat(state.samples_played_, state.samples_copied_);
+    }
+
+    void dsp_epoc_stream::retire() {
+        {
+            const std::lock_guard<std::mutex> guard(lock_);
+            copied_info_ = epoc::notify_info{};
+        }
+
+        ll_stream_->stop();
+    }
+
     void dsp_epoc_stream::volume(const std::uint32_t volume) {
         drivers::dsp_output_stream &out_stream = static_cast<drivers::dsp_output_stream &>(*ll_stream_);
         logical_volume_ = volume;
@@ -125,6 +177,175 @@ namespace eka2l1::dispatch {
         if (impl_) {
             impl_->stop();
             impl_.reset();
+        }
+    }
+
+    static std::uint64_t next_source_id() {
+        static std::uint64_t last_id = 0;
+        return ++last_id;
+    }
+
+    bool dsp_epoc_player::open_url(drivers::audio_driver *driver, const std::string &url) {
+        bool supplied = impl_ && impl_->open_url(url);
+
+        if (!supplied) {
+            for (const drivers::player_type type : driver->get_suitable_player_types(url)) {
+                if (impl_ && (impl_->get_player_type() == type)) {
+                    continue;
+                }
+
+                auto new_player = drivers::new_audio_player(driver, type);
+
+                if (new_player && new_player->open_url(url)) {
+                    impl_ = std::move(new_player);
+                    supplied = true;
+                    break;
+                }
+            }
+        }
+
+        if (!supplied) {
+            return false;
+        }
+
+        source_url_ = url;
+        source_id_ = next_source_id();
+
+        impl_->set_volume(volume());
+        impl_->set_repeat(stored_repeat_times, stored_trailing_silence_us);
+
+        return true;
+    }
+
+    bool dsp_epoc_player::open_buffer(drivers::audio_driver *driver, const std::shared_ptr<epoc::rw_des_stream> &buffer) {
+        // The player reads from the previous buffer until it is given this one
+        const std::shared_ptr<epoc::rw_des_stream> previous = std::exchange(custom_stream_, buffer);
+        common::rw_stream *stream = buffer.get();
+
+        bool supplied = impl_ && impl_->open_custom(stream);
+
+        if (!supplied) {
+            for (const drivers::player_type type : driver->get_suitable_player_types(*stream)) {
+                if (impl_ && (impl_->get_player_type() == type)) {
+                    continue;
+                }
+
+                auto new_player = drivers::new_audio_player(driver, type);
+                stream->seek(0, common::seek_where::beg);
+
+                if (new_player && new_player->open_custom(stream)) {
+                    impl_ = std::move(new_player);
+                    supplied = true;
+                    break;
+                }
+            }
+        }
+
+        if (!supplied) {
+            return false;
+        }
+
+        source_url_.clear();
+        source_id_ = next_source_id();
+
+        impl_->set_volume(volume());
+        impl_->set_repeat(stored_repeat_times, stored_trailing_silence_us);
+
+        return true;
+    }
+
+    void dsp_epoc_player::save_state(dsp_medium_state &state) {
+        state.volume_ = volume();
+        state.repeat_times_ = stored_repeat_times;
+        state.trailing_silence_us_ = stored_trailing_silence_us;
+
+        if (!impl_) {
+            return;
+        }
+
+        state.source_url_ = source_url_;
+        state.source_buffer_ = custom_stream_;
+        state.source_id_ = source_id_;
+        state.playing_ = impl_->is_playing();
+        state.position_us_ = impl_->position();
+
+        const std::lock_guard<std::mutex> guard(impl_->lock_);
+
+        if (std::uint8_t *data = impl_->get_notify_userdata(nullptr)) {
+            state.notify_ = *reinterpret_cast<epoc::notify_info *>(data);
+            state.notify_callback_ = impl_->get_finish_callback();
+        }
+    }
+
+    void dsp_epoc_player::restore_state(const dsp_medium_state &state, drivers::audio_driver *driver) {
+        stop_recording();
+
+        logical_volume_ = state.volume_;
+        stored_repeat_times = state.repeat_times_;
+        stored_trailing_silence_us = state.trailing_silence_us_;
+        last_position_query_us_ = 0;
+
+        if (impl_) {
+            const std::lock_guard<std::mutex> guard(impl_->lock_);
+            impl_->clear_notify_done();
+        }
+
+        if (!state.source_id_) {
+            if (impl_) {
+                impl_->stop();
+                impl_.reset();
+            }
+
+            return;
+        }
+
+        if (!impl_ || (source_id_ != state.source_id_)) {
+            if (impl_) {
+                impl_->stop();
+            }
+
+            const bool opened = state.source_url_.empty() ? open_buffer(driver, state.source_buffer_)
+                                                          : open_url(driver, state.source_url_);
+
+            if (!opened) {
+                LOG_ERROR(HLE_AUD, "The source of a saved player can't be opened again!");
+                return;
+            }
+
+            source_id_ = state.source_id_;
+        }
+
+        impl_->set_volume(state.volume_);
+        impl_->set_repeat(state.repeat_times_, state.trailing_silence_us_);
+
+        if (!state.notify_.empty()) {
+            epoc::notify_info info = state.notify_;
+            impl_->notify_any_done(state.notify_callback_, reinterpret_cast<std::uint8_t *>(&info), sizeof(info));
+        }
+
+        if (state.playing_ && impl_->is_playing()) {
+            impl_->set_position(state.position_us_);
+            return;
+        }
+
+        impl_->stop();
+        impl_->set_position(state.position_us_);
+
+        if (state.playing_ && !impl_->play()) {
+            // Not every source can be started halfway
+            impl_->stop();
+            impl_->play();
+        }
+    }
+
+    void dsp_epoc_player::retire() {
+        stop_recording();
+
+        if (impl_) {
+            impl_->stop();
+
+            const std::lock_guard<std::mutex> guard(impl_->lock_);
+            impl_->clear_notify_done();
         }
     }
 
@@ -316,31 +537,9 @@ namespace eka2l1::dispatch {
 
         const std::string url_u8 = common::ucs2_to_utf8(url_str);
 
-        bool supplied = eplayer->impl_ && eplayer->impl_->open_url(url_u8);
-        if (!supplied) {
-            drivers::audio_driver *driver = sys->get_audio_driver();
-            std::vector<drivers::player_type> types = driver->get_suitable_player_types(url_u8);
-
-            for (std::size_t i = 0; i < types.size(); i++) {
-                if (eplayer->impl_ && (eplayer->impl_->get_player_type() == types[i])) {
-                    continue;
-                }
-                auto new_player = drivers::new_audio_player(driver, types[i]);
-                if (new_player && new_player->open_url(url_u8)) {
-                    eplayer->impl_ = std::move(new_player);
-                    supplied = true;
-                    break;
-                }
-            }
-        }
-
-        if (!supplied) {
+        if (!eplayer->open_url(sys->get_audio_driver(), url_u8)) {
             return epoc::error_not_supported;
         }
-
-        // Restore old stream values
-        eplayer->impl_->set_volume(eplayer->volume());
-        eplayer->impl_->set_repeat(eplayer->stored_repeat_times, eplayer->stored_trailing_silence_us);
 
         if (duration_us) {
             *duration_us = eplayer->impl_->duration();
@@ -362,35 +561,9 @@ namespace eka2l1::dispatch {
             return epoc::error_bad_handle;
         }
 
-        eplayer->custom_stream_ = std::make_unique<epoc::rw_des_stream>(buffer, pr);
-        common::rw_stream *custom_good_stream = reinterpret_cast<common::rw_stream *>(eplayer->custom_stream_.get());
-
-        bool supplied = eplayer->impl_ && eplayer->impl_->open_custom(custom_good_stream);
-        if (!supplied) {
-            drivers::audio_driver *driver = sys->get_audio_driver();
-            std::vector<drivers::player_type> types = driver->get_suitable_player_types(*custom_good_stream);
-
-            for (std::size_t i = 0; i < types.size(); i++) {
-                if (eplayer->impl_ && (eplayer->impl_->get_player_type() == types[i])) {
-                    continue;
-                }
-                auto new_player = drivers::new_audio_player(driver, types[i]);
-                custom_good_stream->seek(0, common::seek_where::beg);
-                if (new_player && new_player->open_custom(custom_good_stream)) {
-                    eplayer->impl_ = std::move(new_player);
-                    supplied = true;
-                    break;
-                }
-            }
-        }
-
-        if (!supplied) {
+        if (!eplayer->open_buffer(sys->get_audio_driver(), std::make_shared<epoc::rw_des_stream>(buffer, pr))) {
             return epoc::error_not_supported;
         }
-
-        // Restore old stream values
-        eplayer->impl_->set_volume(eplayer->volume());
-        eplayer->impl_->set_repeat(eplayer->stored_repeat_times, eplayer->stored_trailing_silence_us);
 
         if (duration_us) {
             *duration_us = eplayer->impl_->duration();
@@ -995,7 +1168,9 @@ namespace eka2l1::dispatch {
         const std::uint64_t now = sys->get_ntimer()->microseconds();
         const std::uint64_t next_poll = eplayer->last_position_query_us_ + MIN_POSITION_POLL_INTERVAL_US;
 
-        if ((eplayer->last_position_query_us_ != 0) && (now < next_poll)) {
+        // The clock goes back when a saved state is loaded
+        if ((eplayer->last_position_query_us_ != 0) && (now < next_poll)
+            && (next_poll - now <= MIN_POSITION_POLL_INTERVAL_US * 2)) {
             sys->get_kernel_system()->crr_thread()->sleep(static_cast<std::uint32_t>(next_poll - now));
             eplayer->last_position_query_us_ = next_poll;
         } else {
@@ -1369,6 +1544,42 @@ namespace eka2l1::dispatch {
         generator_.reset();
     }
 
+    void dsp_epoc_tone::save_state(dsp_medium_state &state) {
+        state.volume_ = volume();
+        state.playing_ = (stream_ != nullptr);
+        state.notify_ = done_info_;
+        state.program_ = program_;
+        state.tone_repeats_ = repeats_;
+        state.tone_trailing_silence_us_ = trailing_silence_us_;
+        state.dtmf_tone_on_us_ = dtmf_tone_on_us_;
+        state.dtmf_tone_off_us_ = dtmf_tone_off_us_;
+        state.dtmf_pause_us_ = dtmf_pause_us_;
+        state.play_generation_ = play_generation_;
+    }
+
+    void dsp_epoc_tone::restore_state(const dsp_medium_state &state, drivers::audio_driver *driver) {
+        // A tone is too short to resume halfway; its completion is a timing event
+        if (!state.playing_ || (state.play_generation_ != play_generation_)) {
+            stop();
+        }
+
+        volume(state.volume_);
+
+        done_info_ = state.notify_;
+        program_ = state.program_;
+        repeats_ = state.tone_repeats_;
+        trailing_silence_us_ = state.tone_trailing_silence_us_;
+        dtmf_tone_on_us_ = state.dtmf_tone_on_us_;
+        dtmf_tone_off_us_ = state.dtmf_tone_off_us_;
+        dtmf_pause_us_ = state.dtmf_pause_us_;
+        play_generation_ = state.play_generation_;
+    }
+
+    void dsp_epoc_tone::retire() {
+        done_info_ = epoc::notify_info{};
+        stop();
+    }
+
     void dsp_epoc_tone::volume(const std::uint32_t volume) {
         logical_volume_ = volume;
 
@@ -1411,7 +1622,7 @@ namespace eka2l1::dispatch {
                 }
 
                 kern->unlock();
-            });
+            }, true);
         }
 
         return event;

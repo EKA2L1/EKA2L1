@@ -346,6 +346,23 @@ namespace eka2l1::dispatch {
         egl_context_es_shared::destroy(driver, builder);
     }
 
+    void egl_context_es1::snapshot_state(kernel::state_archive &ar) {
+        egl_context_es_shared::snapshot_state(ar);
+
+        for (auto &unit : texture_units_) {
+            ar(unit.texture_mat_stack_, unit.binded_texture_handle_, unit.coord_attrib_, unit.env_info_, unit.alpha_scale_,
+                unit.rgb_scale_, unit.coord_uniforms_, unit.env_colors_, unit.texturing_enabled_, unit.point_coord_replace_);
+        }
+
+        ar(model_view_mat_stack_, proj_mat_stack_, palette_mats_, active_client_texture_unit_, active_mat_stack_,
+            current_palette_mat_index_, vertex_attrib_, color_attrib_, normal_attrib_, matrix_index_attrib_, weight_attrib_,
+            point_size_attrib_, point_size_, point_size_min_, point_size_max_, point_fade_threshold_size_,
+            point_distance_attenuation_, point_sprite_enabled_, previous_first_index_, skin_weights_per_ver, color_uniforms_,
+            normal_uniforms_, material_ambient_, material_diffuse_, material_specular_, material_emission_,
+            material_shininess_, fog_density_, fog_start_, fog_end_, fog_color_, lights_, global_ambient_, clip_planes_,
+            clip_planes_transformed_, vertex_statuses_, fragment_statuses_, alpha_test_ref_, logic_op_);
+    }
+
     glm::mat4 &egl_context_es1::active_matrix() {
         switch (active_mat_stack_) {
         case GL_MODELVIEW_EMU:

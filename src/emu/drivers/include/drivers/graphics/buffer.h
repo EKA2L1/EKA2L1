@@ -46,6 +46,7 @@ namespace eka2l1::drivers {
 
         virtual bool create(graphics_driver *driver, const void *data, const std::size_t initial_size, const buffer_upload_hint use_hint) = 0;
         virtual void update_data(graphics_driver *driver, const void *data, const std::size_t offset, const std::size_t size) = 0;
+        virtual bool copy_from(graphics_driver *driver, buffer &source) = 0;
     };
 
     std::unique_ptr<buffer> make_buffer(graphics_driver *driver);

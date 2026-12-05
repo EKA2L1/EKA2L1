@@ -26,8 +26,6 @@
 #include <dispatch/libraries/vg/gnuVG_path.hh>
 #include <dispatch/libraries/vg/gnuVG_paint.hh>
 
-#include <SkylineBinPack.h>
-
 #include <vector>
 #include <string>
 
@@ -87,6 +85,7 @@ namespace gnuVG {
 				       const VGfloat *glyphOrigin,
 				       const VGfloat *escapement);
 		void vgClearGlyph(VGuint glyphIndex);
+		void snapshot_state(eka2l1::kernel::state_archive &ar) override;
 		void vgDrawGlyph(const GraphicState &state, VGuint glyphIndex,
 				 VGbitfield paintModes,
 				 VGboolean allowAutoHinting);

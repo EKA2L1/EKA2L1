@@ -22,6 +22,7 @@
 #include <drivers/graphics/fb.h>
 #include <drivers/graphics/graphics.h>
 #include <drivers/graphics/texture.h>
+#include <drivers/itc.h>
 
 #define GLM_FORCE_RADIANS
 
@@ -52,6 +53,7 @@ namespace eka2l1::drivers {
 
         void resize(graphics_driver *driver, const eka2l1::vec2 &new_size);
         void init_fb(graphics_driver *driver);
+        bool copy_from(graphics_driver *driver, bitmap &source);
     };
 
     using bitmap_ptr = std::unique_ptr<bitmap>;
@@ -106,6 +108,9 @@ namespace eka2l1::drivers {
         void set_max_mip_level(command &cmd);
         void set_fb_color_buffer(command &cmd);
         void set_fb_depth_stencil_buffer(command &cmd);
+        void copy_objects(command &cmd);
+        bool copy_object(object_copy &copy);
+        drivers::handle append_bitmap(bitmap_ptr instance);
 
     public:
         explicit shared_graphics_driver(const graphic_api gr_api);

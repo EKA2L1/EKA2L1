@@ -44,6 +44,7 @@
 
 #include <kernel/property.h>
 #include <kernel/server.h>
+#include <kernel/snapshot.h>
 #include <kernel/session.h>
 
 #include <common/algorithm.h>
@@ -389,7 +390,26 @@ namespace eka2l1 {
 
         config::panic_blacklist panic_blacklist_;
 
+        std::uint32_t snapshot_session_ = 0;
+        std::vector<std::weak_ptr<kernel::snapshot>> snapshots_;
+
+        // Destroyed objects that a snapshot still needs to bring back
+        std::vector<kernel_obj_unq_ptr> retained_;
+
     protected:
+        void retire_object(kernel_obj_unq_ptr obj);
+        bool held_by_snapshot(const kernel::uid id) const;
+        void drop_snapshots();
+
+        template <typename F>
+        void for_each_object_container(F &&func);
+
+        void snapshot_objects(kernel::snapshot &snap);
+        std::vector<kernel::snapshot::object_shape> snapshot_shapes();
+        void snapshot_memory(kernel::snapshot &snap);
+        void restore_memory(const kernel::snapshot &snap);
+
+
         void setup_new_process(process_ptr pr);
 
         void setup_nanokern_controller();
@@ -409,6 +429,15 @@ namespace eka2l1 {
 
         void wipeout();
         void reset();
+
+        /**
+         * @brief Save the guest memory, CPU and kernel objects.
+         *
+         * Both require the timer to be paused, no core running and the kernel lock held.
+         * A failed restore leaves everything as it was.
+         */
+        std::shared_ptr<kernel::snapshot> capture_snapshot(kernel::snapshot_error &err);
+        kernel::snapshot_error restore_snapshot(kernel::snapshot &snap);
 
         kernel::thread_scheduler *get_thread_scheduler() {
             return thr_sch_.get();

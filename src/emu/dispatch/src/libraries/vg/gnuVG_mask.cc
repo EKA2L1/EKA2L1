@@ -33,7 +33,7 @@
 namespace gnuVG {
 	MaskLayer::MaskLayer(Context* ctx, const GraphicState &state, VGint width, VGint height)
 		: Object(ctx) {
-		if(ctx->create_framebuffer(state,
+		if(!ctx->create_framebuffer(state,
 			   &framebuffer, VG_sRGBA_8888,
 			   width, height,
 			   VG_IMAGE_QUALITY_BETTER))
@@ -44,6 +44,14 @@ namespace gnuVG {
 		if(context) {
 			context->delete_framebuffer(state, &framebuffer);
 		}
+	}
+
+	void MaskLayer::snapshot_state(eka2l1::kernel::state_archive &ar) {
+		context->snapshot_framebuffer(ar, framebuffer);
+	}
+
+	eka2l1::drivers::handle *MaskLayer::snapshot_texture() {
+		return &framebuffer.color_buffer;
 	}
 
 	MaskLayer::~MaskLayer() {

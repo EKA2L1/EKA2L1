@@ -24,6 +24,10 @@ struct EmulatorView: View {
     @Environment(\.dismiss) private var dismiss
     @State private var guestFatalDetails: String?
     @State private var sessionMessage: String?
+    @State private var toastMessage: String?
+    @State private var saveStates: [EKA2L1SaveState] = []
+    @State private var showsSaveStates = false
+    @State private var stateOperationRunning = false
     @State private var fpsDragStart: CGPoint?
     @State private var wasIdleTimerDisabled = false
     @State private var hostProxy = EmulatorHostProxy()
@@ -130,6 +134,8 @@ struct EmulatorView: View {
             guestScreenModes: guestScreenModes,
             guestScreenMode: guestScreenModeSelection,
             frameLimit: frameLimitSelection,
+            saveState: { saveState() },
+            showSaveStates: { showSaveStates() },
             saveScreenshot: { saveScreenshot() },
             exitGame: {
                 EKA2L1Bridge.shared.closeRunningApp()
@@ -154,7 +160,7 @@ struct EmulatorView: View {
                     host: hostProxy,
                     fullscreenLayout: isFullscreen,
                     displayLayout: displayConfiguration(in: proxy.size),
-                    keypadHitRegions: isEditingLayout
+                    keypadHitRegions: (isEditingLayout || showsSaveStates)
                         ? [CGRect(origin: .zero, size: proxy.size)]
                         : keypadConfiguration.hitRegions(
                             in: proxy.size,
@@ -217,6 +223,15 @@ struct EmulatorView: View {
                     configuration: keypadConfiguration
                 )
             }
+            .overlay {
+                if showsSaveStates {
+                    SaveStateList(
+                        states: saveStates,
+                        onLoad: { loadState($0.identifier) },
+                        onClose: { showsSaveStates = false }
+                    )
+                }
+            }
             .onAppear {
                 screenSize = proxy.size
                 screenSafeAreaInsets = proxy.safeAreaInsets
@@ -276,6 +291,14 @@ struct EmulatorView: View {
                 guestScreenMode = mode
             }
         }
+        .onReceive(NotificationCenter.default.publisher(for: .eka2l1StateHotkey)) { note in
+            switch note.userInfo?["scan"] as? UInt32 {
+            case HostScan.saveState: saveState()
+            case HostScan.loadState: loadLatestState()
+            default: break
+            }
+        }
+        .toast(message: $toastMessage, duration: 2)
         .onReceive(NotificationCenter.default.publisher(for: .eka2l1RemoteCloseApp)) { _ in
             guestFatalDetails = nil
             EKA2L1Bridge.shared.closeRunningApp()
@@ -507,6 +530,51 @@ struct EmulatorView: View {
             }
         } else if encoded != portraitKeypadLayout {
             portraitKeypadLayout = encoded
+        }
+    }
+
+    // MARK: Save states
+
+    private func showSaveStates() {
+        guard !isEditingLayout else { return }
+        saveStates = EKA2L1Bridge.shared.saveStates()
+        showsSaveStates = true
+    }
+
+    private func saveState() {
+        runStateOperation(success: String(localized: "state.saved")) {
+            await EKA2L1Bridge.shared.saveState()
+        }
+    }
+
+    private func loadState(_ identifier: UInt64) {
+        showsSaveStates = false
+        runStateOperation(success: String(localized: "state.loaded")) {
+            await EKA2L1Bridge.shared.loadState(identifier)
+        }
+    }
+
+    private func loadLatestState() {
+        guard let latest = EKA2L1Bridge.shared.saveStates().last else {
+            toastMessage = String(localized: "state.error.empty")
+            return
+        }
+        loadState(latest.identifier)
+    }
+
+    private func runStateOperation(success: String, _ operation: @escaping () async -> EKA2L1StateResult) {
+        guard !stateOperationRunning, !isEditingLayout else { return }
+        stateOperationRunning = true
+        Task {
+            let result = await operation()
+            stateOperationRunning = false
+            switch result {
+            case .success: toastMessage = success
+            case .empty: toastMessage = String(localized: "state.error.empty")
+            case .objectsChanged: toastMessage = String(localized: "state.error.objectsChanged")
+            case .unsupported: toastMessage = String(localized: "state.error.unsupported")
+            default: toastMessage = String(localized: "state.error.busy")
+            }
         }
     }
 

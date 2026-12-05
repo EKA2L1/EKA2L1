@@ -44,7 +44,8 @@ namespace eka2l1 {
             }
 
             semaphore(kernel_system *sys, kernel::process *owner, std::string sema_name, int32_t init_count, kernel::access_type access = access_type::local_access);
-            ~semaphore() override;
+            int destroy() override;
+            void snapshot_state(state_archive &ar) override;
 
             void signal(int32_t signal_count);
             void cancel_wait(thread *thr);

@@ -684,7 +684,7 @@ namespace eka2l1::dispatch {
         }
 
         if (state_change_tracker_ & STATE_CHANGED_STENCIL_MASK_BACK) {
-            cmd_builder_.set_stencil_mask(drivers::rendering_face::back, stencil_mask_front_);
+            cmd_builder_.set_stencil_mask(drivers::rendering_face::back, stencil_mask_back_);
         }
 
         if (state_change_tracker_ & STATE_CHANGED_BLEND_FACTOR) {
@@ -846,6 +846,46 @@ namespace eka2l1::dispatch {
         default:
             break;
         }
+    }
+
+    void egl_context_es_shared::snapshot_state(kernel::state_archive &ar) {
+        egl_context::snapshot_state(ar);
+
+        ar(clear_color_, clear_depth_, clear_stencil_, active_texture_unit_, binded_array_buffer_handle_,
+            binded_element_array_buffer_handle_, active_cull_face_, active_front_face_rule_, source_blend_factor_rgb_,
+            dest_blend_factor_rgb_, source_blend_factor_a_, dest_blend_factor_a_, blend_equation_rgb_, blend_equation_a_,
+            viewport_bl_, scissor_bl_, line_width_, non_shader_statuses_, state_change_tracker_, color_mask_,
+            stencil_mask_front_, stencil_mask_back_, depth_mask_, depth_func_, stencil_func_front_,
+            stencil_func_mask_front_, stencil_func_ref_front_, stencil_fail_action_front_,
+            stencil_depth_fail_action_front_, stencil_depth_pass_action_front_, stencil_func_back_,
+            stencil_func_mask_back_, stencil_func_ref_back_, stencil_fail_action_back_, stencil_depth_fail_action_back_,
+            stencil_depth_pass_action_back_, polygon_offset_factor_, polygon_offset_units_, pack_alignment_,
+            unpack_alignment_, depth_range_min_, depth_range_max_, blend_colour_);
+
+        if (ar.loading()) {
+            attrib_changed_ = true;
+        }
+    }
+
+    void gles_driver_texture::snapshot_state(kernel::state_archive &ar) {
+        ar(internal_format_, min_filter_, mag_filter_, wrap_s_, wrap_t_, max_anisotrophy_, current_scale_,
+            auto_regen_mipmap_, mipmap_gened_, images_, size_, texture_type_);
+    }
+
+    bool gles_driver_texture::finish_restore(drivers::graphics_driver *driver) {
+        update_link_.deque();
+        change_flags_ = 0;
+
+        if (driver_handle_) {
+            change_flags_ = FLAG_MIN_FILTER_CHANGED | FLAG_MAG_FILTER_CHANGED | FLAG_WRAP_S_CHANGED | FLAG_WRAP_T_CHANGED;
+            namespace_.texture_update_list_.push(&update_link_);
+        }
+
+        return true;
+    }
+
+    void gles_driver_buffer::snapshot_state(kernel::state_archive &ar) {
+        ar(data_size_, index_data_, was_bound_);
     }
 
     void egl_context_es_shared::destroy(drivers::graphics_driver *driver, drivers::graphics_command_builder &builder) {

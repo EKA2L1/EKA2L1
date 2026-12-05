@@ -21,6 +21,7 @@
 #include <config/config.h>
 #include <dispatch/dispatcher.h>
 #include <dispatch/libraries/register.h>
+#include <dispatch/libraries/egl/snapshot.h>
 #include <dispatch/libraries/gles1/def.h>
 #include <dispatch/libraries/gles2/def.h>
 #include <dispatch/libraries/vg/consts.h>
@@ -100,7 +101,7 @@ namespace eka2l1::dispatch {
         // render callback in flight, and that callback takes the kernel lock to complete guest
         // notifications - while this may itself be running under the kernel lock (a host
         // requested kill holds it). Destroy them from flush_pending_teardown() instead.
-        std::vector<std::unique_ptr<dsp_medium>> orphans;
+        std::vector<std::shared_ptr<dsp_medium>> orphans;
         dsp_manager_.detach_objects_of_process(pr->unique_id(), orphans);
 
         if (orphans.empty()) {
@@ -138,14 +139,17 @@ namespace eka2l1::dispatch {
 
     void dispatcher::flush_pending_teardown() {
         if (has_mediums_pending_destroy_.exchange(false)) {
-            std::vector<std::unique_ptr<dsp_medium>> to_destroy;
+            std::vector<std::shared_ptr<dsp_medium>> to_destroy;
             {
                 const std::lock_guard<std::mutex> guard(mediums_pending_destroy_lock_);
                 to_destroy.swap(mediums_pending_destroy_);
             }
 
-            // Destroyed outside of the lock: a medium destructor blocks until the audio backend
-            // has drained its render callback.
+            // Outside of the lock: this blocks until the audio backend has drained its render callback.
+            for (const auto &medium : to_destroy) {
+                medium->retire();
+            }
+
             to_destroy.clear();
         }
 
@@ -236,6 +240,90 @@ namespace eka2l1::dispatch {
                 stream->copied_info_.sts = 0;
             }
         }
+    }
+
+    host_state dispatcher::save_host_state() {
+        // A deferred notification is as good as delivered
+        complete_deferred_player_notifies_locked();
+        complete_deferred_stream_notifies_locked();
+
+        host_state state;
+        state.vsyncs_ = post_transferer_.vsync_notifies();
+        state.mediums_ = dsp_manager_.mediums();
+        state.medium_states_.resize(state.mediums_.size());
+
+        for (std::size_t i = 0; i < state.mediums_.size(); i++) {
+            if (state.mediums_[i]) {
+                state.mediums_[i]->save_state(state.medium_states_[i]);
+            }
+        }
+
+        std::uint32_t handle = 1;
+
+        for (const auto &video : video_player_container_) {
+            if (video && !video->done_notify().empty()) {
+                state.videos_.emplace(handle, video->done_notify());
+            }
+
+            handle++;
+        }
+
+        return state;
+    }
+
+    void dispatcher::restore_host_state(const host_state &state, drivers::audio_driver *driver) {
+        post_transferer_.vsync_notifies(state.vsyncs_);
+
+        std::vector<std::shared_ptr<dsp_medium>> current = dsp_manager_.mediums();
+
+        {
+            const std::lock_guard<std::mutex> guard(mediums_pending_destroy_lock_);
+            current.insert(current.end(), mediums_pending_destroy_.begin(), mediums_pending_destroy_.end());
+            mediums_pending_destroy_.clear();
+            has_mediums_pending_destroy_ = false;
+        }
+
+        for (const auto &medium : current) {
+            if (medium && (std::find(state.mediums_.begin(), state.mediums_.end(), medium) == state.mediums_.end())) {
+                medium->retire();
+            }
+        }
+
+        dsp_manager_.mediums(state.mediums_);
+
+        for (std::size_t i = 0; i < state.mediums_.size(); i++) {
+            if (state.mediums_[i]) {
+                state.mediums_[i]->restore_state(state.medium_states_[i], driver);
+            }
+        }
+
+        std::map<std::uint32_t, epoc::notify_info> unarmed = state.videos_;
+        std::uint32_t handle = 1;
+
+        // A video that still plays keeps doing so, on behalf of the saved request
+        for (const auto &video : video_player_container_) {
+            if (video && !video->done_notify().empty()) {
+                const auto saved = unarmed.find(handle);
+                video->done_notify((saved != unarmed.end()) ? saved->second : epoc::notify_info{});
+
+                if (saved != unarmed.end()) {
+                    unarmed.erase(saved);
+                }
+            }
+
+            handle++;
+        }
+
+        // Nothing on the host would ever complete these
+        for (auto &video : unarmed) {
+            if (kern_->is_thread_alive(video.second.requester)) {
+                video.second.complete(epoc::error_none);
+            }
+        }
+    }
+
+    std::shared_ptr<egl_snapshot> dispatcher::save_graphics() {
+        return egl_controller_->capture_snapshot();
     }
 
     void dispatcher::set_graphics_driver(drivers::graphics_driver *driver) {

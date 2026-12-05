@@ -862,4 +862,17 @@ public class Emulator {
     public static native boolean installNG2Licenses(String content);
     public static native void setCurrentMMCID(String newMMCID);
     public static native boolean saveScreenshotTo(String filePath);
+
+    // In the order of kernel::snapshot_error
+    public static final int STATE_OK = 0;
+    public static final int STATE_ERROR_EMPTY = 3;
+    public static final int STATE_ERROR_OBJECTS_CHANGED = 4;
+    public static final int STATE_ERROR_UNSUPPORTED = 5;
+
+    public static native int saveState();
+    public static native int loadState(long id);
+    // Oldest first, as pairs of an ID and the seconds since the Unix epoch
+    public static native long[] getSaveStates();
+    // RGBA8 pixels, with the width and height stored into size. Null without a thumbnail
+    public static native byte[] getSaveStateThumbnail(long id, int[] size);
 }

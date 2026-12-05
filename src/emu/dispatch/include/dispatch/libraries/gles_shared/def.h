@@ -75,6 +75,8 @@ namespace eka2l1::dispatch {
 
     struct egl_context_es_shared;
     struct gles_object_namespace;
+    struct gles_namespace_snapshot;
+    class egl_copy_batch;
 
     struct gles_driver_object {
     protected:
@@ -105,8 +107,22 @@ namespace eka2l1::dispatch {
             return driver_handle_;
         }
 
+        drivers::handle &handle_slot() {
+            return driver_handle_;
+        }
+
         virtual gles_object_type object_type() const {
             return GLES_OBJECT_UNDEFINED;
+        }
+
+        // Own fields only: the links to other objects are dropped before loading and restored after.
+        virtual void snapshot_state(kernel::state_archive &ar) {}
+        virtual void drop_links() {}
+        virtual void snapshot_links(kernel::state_archive &ar) {}
+
+        // Last step of a restore, when fields, links and copied driver content are back.
+        virtual bool finish_restore(drivers::graphics_driver *driver) {
+            return true;
         }
     };
 
@@ -236,6 +252,9 @@ namespace eka2l1::dispatch {
             return texture_type_;
         }
 
+        void snapshot_state(kernel::state_archive &ar) override;
+        bool finish_restore(drivers::graphics_driver *driver) override;
+
         void try_upscale();
         void sync_parameters_with_driver();
         void set_min_filter(const std::uint32_t min_filter);
@@ -279,6 +298,8 @@ namespace eka2l1::dispatch {
         gles_object_type object_type() const override {
             return GLES_OBJECT_BUFFER;
         }
+
+        void snapshot_state(kernel::state_archive &ar) override;
     };
 
     struct gles_vertex_attrib {
@@ -304,6 +325,16 @@ namespace eka2l1::dispatch {
         egl_context_es_shared *issuer_ = nullptr;
 
         void return_handle_to_pool(const gles_object_type type, const drivers::handle h, const int subtype = 0);
+
+        // Zero if no object of this namespace has that address
+        std::uint32_t name_of(const gles_driver_object *object);
+        gles_driver_object *object_named(const std::uint32_t name);
+
+        void capture(gles_namespace_snapshot &snapshot, egl_copy_batch &batch);
+
+        // The issuer must be able to own every kind of object in the snapshot.
+        void restore(gles_namespace_snapshot &snapshot, egl_copy_batch &batch);
+        bool finish_restore(drivers::graphics_driver *driver);
     };
 
     enum gles_get_data_type {
@@ -443,6 +474,7 @@ namespace eka2l1::dispatch {
         gles_driver_buffer *binded_buffer(const bool is_array_buffer);
 
         virtual void init_context_state() override;
+        void snapshot_state(kernel::state_archive &ar) override;
         void on_surface_changed(drivers::graphics_driver *driver, egl_surface *prev_read, egl_surface *prev_draw) override;
         void flush_state_changes();
         

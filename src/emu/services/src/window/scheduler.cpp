@@ -251,4 +251,17 @@ namespace eka2l1::epoc {
             callback_scheduled_ = true;
         }
     }
+
+    void animation_scheduler::forget_due_times() {
+        const std::lock_guard<std::mutex> guard(lock_);
+
+        for (std::size_t i = 0; i < states_.size(); i++) {
+            if (states_[i].flags == screen_state::scheduled) {
+                timing_->unschedule_event(anim_due_evt_, i);
+                states_[i].flags = screen_state::inactive;
+            }
+
+            schedules_[i].scheduled = false;
+        }
+    }
 }

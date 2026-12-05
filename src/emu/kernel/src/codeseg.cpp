@@ -716,6 +716,21 @@ namespace eka2l1::kernel {
         return attach_info->get()->code_chunk->base(pr).ptr_address() + lookup_res - code_base;
     }
 
+    void codeseg::snapshot_state(state_archive &ar) {
+        kernel_obj::snapshot_state(ar);
+        ar(mark, garbage_link);
+
+        for (auto &info : attaches) {
+            ar(info->use_count, info->state, info->closing_lib_link, info->process_link, info->garbage_link, info->flags);
+        }
+    }
+
+    void codeseg::snapshot_shape(std::vector<std::uint64_t> &shape) const {
+        for (const auto &info : attaches) {
+            shape.push_back(reinterpret_cast<std::uintptr_t>(info.get()));
+        }
+    }
+
     void codeseg::queries_call_list(kernel::process *pr, std::vector<std::uint32_t> &call_list, const bool for_init, const bool include_entry) {
         // Add forced entry points
         call_list.insert(call_list.end(), premade_eps.begin(), premade_eps.end());

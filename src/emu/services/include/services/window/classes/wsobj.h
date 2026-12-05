@@ -24,6 +24,11 @@
 #include <services/window/opheader.h>
 
 #include <cstdint>
+#include <vector>
+
+namespace eka2l1::kernel {
+    class state_archive;
+}
 
 namespace eka2l1::epoc {
     namespace ws {
@@ -47,5 +52,8 @@ namespace eka2l1::epoc {
 
         virtual bool execute_command(eka2l1::service::ipc_context &ctx, eka2l1::ws_cmd &cmd);
         virtual void on_command_batch_done(service::ipc_context &ctx) {}
+
+        virtual void snapshot_state(kernel::state_archive &ar) {}
+        virtual void snapshot_shape(std::vector<std::uint64_t> &shape) const;
     };
 }

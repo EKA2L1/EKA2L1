@@ -226,6 +226,19 @@ namespace eka2l1::mem::flexible {
         return info_result->map_->base_;
     }
 
+    bool flexible_mem_model_chunk::is_external() const {
+        return mem_obj_->is_external();
+    }
+
+    bool flexible_mem_model_chunk::is_page_committed(const std::size_t page_index) {
+        if (!page_bma_) {
+            return (page_index >= bottom_) && (page_index < top_);
+        }
+
+        const std::uint32_t page = static_cast<std::uint32_t>(page_index);
+        return page_bma_->allocated_count(page, page) == 1;
+    }
+
     void *flexible_mem_model_chunk::host_base() {
         return mem_obj_->ptr();
     }

@@ -1,3 +1,4 @@
+#include <kernel/state_archive.h>
 #include <common/path_types.h>
 #include <common/path.h>
 #include <common/time.h>
@@ -1003,5 +1004,10 @@ namespace eka2l1::epoc {
         effect_queue.effects.push_back(alpha_blend_effect);
 
         return import_effect_queue(effect_queue);
+    }
+
+    void akn_skin_chunk_maintainer::snapshot_state(kernel::state_archive &ar) {
+        ar(current_granularity_off_, max_size_gran_, areas_, filename_id_base_, flags_);
+        bitmap_store_->snapshot_state(ar);
     }
 }
