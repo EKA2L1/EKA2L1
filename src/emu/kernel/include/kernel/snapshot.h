@@ -62,6 +62,7 @@ namespace eka2l1::kernel {
 
         std::uint32_t session_ = 0;
         std::uint64_t time_us_ = 0;
+        std::uint64_t base_time_us_ = 0;
 
         state_archive objects_;
         std::vector<event> events_;

@@ -3046,11 +3046,6 @@ namespace eka2l1 {
 
         for (epoc::screen *scr = screens; scr; scr = scr->next) {
             anim_sched.schedule(driver, scr, get_ntimer()->microseconds());
-
-            if ((scr->active_dsa_count_ > 0) || scr->direct_framebuffer_mapped) {
-                scr->direct_framebuffer.invalidate();
-                scr->present_framebuffer(driver, kern);
-            }
         }
     }
 }
