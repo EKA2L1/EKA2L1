@@ -320,6 +320,7 @@ namespace eka2l1 {
         auto snap = std::make_shared<kernel::snapshot>();
         snap->session_ = snapshot_session_;
         snap->time_us_ = timing_->microseconds();
+        snap->base_time_us_ = base_time_;
 
         thr_sch_->save_current_context();
 
@@ -420,8 +421,8 @@ namespace eka2l1 {
         snap.objects_.start_loading();
         snapshot_objects(snap);
 
-        // Elapsed time goes back, the wall clock does not
-        base_time_ += timing_->microseconds() - snap.time_us_;
+        // The guest clock goes back too, so games pacing by it do not catch up on the gap
+        base_time_ = snap.base_time_us_;
         timing_->rewind(snap.time_us_, snap.events_);
 
         thr_sch_->reload_current_context();

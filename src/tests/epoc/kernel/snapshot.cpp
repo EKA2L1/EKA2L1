@@ -112,15 +112,16 @@ TEST_CASE("a snapshot brings back memory, objects and the clock", "[snapshot]") 
         REQUIRE(kernel->crr_thread() == thread);
     }
 
-    SECTION("elapsed time goes back while the wall clock does not") {
+    SECTION("elapsed time and the wall clock both go back") {
+        const std::uint64_t saved_wall = kernel->universal_time();
         timing->set_paused(false);
         while (timing->microseconds() < saved_time + 2000) {
         }
         timing->set_paused(true);
-        const std::uint64_t wall = kernel->universal_time();
+        kernel->advance_base_time(3600000000ULL);
         REQUIRE(kernel->restore_snapshot(*snap) == kernel::snapshot_error::none);
         REQUIRE(timing->microseconds() == saved_time);
-        REQUIRE(kernel->universal_time() == wall);
+        REQUIRE(kernel->universal_time() == saved_wall);
     }
 
     SECTION("a changed set of objects is refused and left alone") {
