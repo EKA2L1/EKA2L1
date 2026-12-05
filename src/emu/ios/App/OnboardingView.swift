@@ -3,25 +3,12 @@ import SwiftUI
 struct OnboardingView: View {
     @Environment(\.dismiss) private var dismiss
 
-    private static let dumberURL = URL(string: "https://github.com/EKA2L1/Dumber")!
-    private static let dumpsURL = URL(string: "https://eka2l1.miraheze.org/wiki/Important_Links")!
-
     var body: some View {
         NavigationStack {
             ScrollView {
                 VStack(alignment: .leading, spacing: 0) {
                     OnboardingStep(number: 1, title: "onboarding.dump.title") {
                         Text("onboarding.dump.body")
-                        HStack(spacing: 16) {
-                            Link(destination: Self.dumberURL) {
-                                Label("onboarding.dump.dumber", systemImage: "arrow.up.right")
-                            }
-                            Link(destination: Self.dumpsURL) {
-                                Label("onboarding.dump.links", systemImage: "arrow.up.right")
-                            }
-                        }
-                        .font(.subheadline.weight(.medium))
-                        .foregroundStyle(.tint)
                     }
 
                     OnboardingStep(number: 2, title: "onboarding.rom.title") {
