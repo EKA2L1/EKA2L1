@@ -578,7 +578,7 @@ struct SystemMenuKey: View {
             Label("emulator.menu.gameSettings", systemImage: "slider.horizontal.3")
         }
 
-        ControlGroup {
+        Menu {
             Button {
                 actions.saveState()
             } label: {
@@ -590,6 +590,8 @@ struct SystemMenuKey: View {
             } label: {
                 Label("state.load", systemImage: "clock.arrow.circlepath")
             }
+        } label: {
+            Label("state.menu", systemImage: "bookmark")
         }
 
         Button {
