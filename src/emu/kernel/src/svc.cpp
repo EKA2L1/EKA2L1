@@ -5466,6 +5466,12 @@ namespace eka2l1::epoc {
             LOG_ERROR(KERNEL, "Unsupported epoc version for the executor!");
         }
 
+        // An executor that nobody implemented must still answer its request, or a guest that waits on the
+        // status (User::WaitForRequest) is blocked forever.
+        if (finish_signal) {
+            finish_status_request_eka1(crr_thread, finish_signal, epoc::error_not_supported);
+        }
+
         return epoc::error_general;
     }
 
