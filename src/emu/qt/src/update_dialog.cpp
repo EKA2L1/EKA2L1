@@ -442,7 +442,7 @@ void update_dialog::on_new_update_download_finished(QNetworkReply *reply) {
     } else {
         ui_->download_progress_bar->setValue(ui_->download_progress_bar->maximum());
 
-#if EKA2L1_PLATFORM(WIN32)
+#if ENABLE_UPDATER
         std::vector<eka2l1::common::archive_entry_info> entries;
 
         if (!eka2l1::common::list_archive(eka2l1::host_path{UPDATE_FILE_STORE_PATH}, entries)) {
