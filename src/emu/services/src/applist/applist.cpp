@@ -1511,6 +1511,14 @@ namespace eka2l1 {
                 server<applist_server>()->get_app_icon(*ctx);
                 break;
 
+            case applist_request_s60v2_get_data_types_phase1:
+                server<applist_server>()->get_supported_data_types_phase1(*ctx);
+                break;
+
+            case applist_request_s60v2_get_data_types_phase2:
+                server<applist_server>()->get_supported_data_types_phase2(*ctx);
+                break;
+
             default:
                 LOG_ERROR(SERVICE_APPLIST, "Unimplemented applist opcode {}", ctx->msg->function);
                 ctx->complete(epoc::error_not_supported);
