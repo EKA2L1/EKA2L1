@@ -105,7 +105,7 @@ namespace eka2l1 {
                         packed_size, sizeof(T));
                 }
 
-                T object;
+                T object{};
                 std::copy(data, data + common::min(packed_size, sizeof(T)), reinterpret_cast<std::uint8_t *>(&object));
 
                 return std::make_optional<T>(std::move(object));

@@ -311,7 +311,8 @@ namespace eka2l1 {
         std::uint8_t *custom_message_buf = nullptr;
         std::size_t custom_message_size = 0;
 
-        if (kern->get_epoc_version() < epocver::epoc81a) {
+        // Pre-7.0s old IPC packs view ID, message ID and length into slot 0.
+        if (kern->is_ipc_old()) {
             struct active_view_fundamental_info {
                 ui::view::view_id app_id_;
                 epoc::uid custom_message_id_;
