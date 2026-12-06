@@ -314,16 +314,19 @@ namespace eka2l1::hle {
         bool resolve_to_trampoline_map = false;
 
         // Quick check if the size is overlapped
+        const address dest_addr = dest_ptr & ~1;
+        const std::size_t trampoline_size = (dest_ptr & 1)
+            ? (sizeof(THUMB_TRAMPOLINE_ASM) + sizeof(std::uint32_t) - ((dest_addr & 3) == 0 ? 2 : 0))
+            : (sizeof(ARM_TRAMPOLINE_ASM) + sizeof(std::uint32_t));
+
         std::vector<std::uint32_t> export_tables = dest_seg->get_export_table_raw();
         auto will_current_export_resolve_to_trampoline_map = [&](const std::size_t index) -> bool {
-            if (export_tables[index] > dest_ptr) {
-                if (((dest_ptr & 1) && ((export_tables[index] & ~1) - (dest_ptr & ~1) < sizeof(THUMB_TRAMPOLINE_ASM))) ||
-                    (((dest_ptr & 1) == 0) && ((export_tables[index] & ~1) - (dest_ptr & ~1) < sizeof(ARM_TRAMPOLINE_ASM)))) {
-                    resolve_to_trampoline_map = true;
-                    trampoline_map.emplace(dest_ptr, source_ptr);
+            const address other_addr = export_tables[index] & ~1;
+            if ((other_addr > dest_addr) && ((other_addr - dest_addr) < trampoline_size)) {
+                resolve_to_trampoline_map = true;
+                trampoline_map.emplace(dest_ptr, source_ptr);
 
-                    return true;
-                }
+                return true;
             }
 
             return false;
@@ -337,9 +340,11 @@ namespace eka2l1::hle {
             }
         }
 
-        for (std::size_t i = 0; i < dest_export - 1; i++) {
-            if (will_current_export_resolve_to_trampoline_map(i)) {
-                break;
+        if (!resolve_to_trampoline_map) {
+            for (std::size_t i = 0; i < dest_export - 1; i++) {
+                if (will_current_export_resolve_to_trampoline_map(i)) {
+                    break;
+                }
             }
         }
 
@@ -368,16 +373,16 @@ namespace eka2l1::hle {
         }
     }
 
-    static void patch_original_codeseg(std::map<address, address> &trampoline_map, std::vector<patch_route_info> &infos, memory_system *mem, codeseg_ptr source_seg,
+    static void patch_original_codeseg(std::map<address, address> &trampoline_map, const std::vector<patch_route_info> &infos, memory_system *mem, codeseg_ptr source_seg,
         codeseg_ptr dest_seg) {
         if (dest_seg->is_rom()) {
-            for (auto &rinfo : infos) {
+            for (const auto &rinfo : infos) {
                 patch_rom_export(trampoline_map, mem, source_seg, dest_seg, rinfo.first, rinfo.second);
             }
         }
 
         // Can't set upper since export table in upper loop needs to be in shape and unmodified
-        for (auto &rinfo: infos) {
+        for (const auto &rinfo : infos) {
             dest_seg->set_export(rinfo.second, source_seg->lookup(nullptr, rinfo.first));
         }
 
@@ -853,8 +858,7 @@ namespace eka2l1::hle {
 
                     patch_pendings_.push_back(entry);
                 } else {
-                    patch_original_codeseg(trampoline_lookup_, patches_[i].routes_, kern_->get_memory_system(), patches_[i].patch_,
-                        original);
+                    patch_codeseg(original, patches_[i].patch_, patches_[i].routes_);
                 }
 
                 return true;
@@ -864,6 +868,10 @@ namespace eka2l1::hle {
         return false;
     }
 
+    void lib_manager::patch_codeseg(codeseg_ptr original, codeseg_ptr patch, const std::vector<patch_route_info> &routes) {
+        patch_original_codeseg(trampoline_lookup_, routes, kern_->get_memory_system(), patch, original);
+    }
+
     void lib_manager::apply_pending_patches() {
         for (auto &pending_entry : patch_pendings_) {
             if (pending_entry.info_index_ >= patches_.size()) {
@@ -871,8 +879,7 @@ namespace eka2l1::hle {
             }
 
             patch_info &info = patches_[pending_entry.info_index_];
-            patch_original_codeseg(trampoline_lookup_, info.routes_, kern_->get_memory_system(), info.patch_,
-                pending_entry.dest_);
+            patch_codeseg(pending_entry.dest_, info.patch_, info.routes_);
         }
     }
 
@@ -1352,6 +1359,7 @@ namespace eka2l1::hle {
         if (!eka2l1::has_root_dir(lib_path)) {
             auto org_root_name = eka2l1::root_name(lib_path, true);
             auto fname = eka2l1::filename(lib_path, true);
+            const bool is_bare_name = !fname.empty() && org_root_name.empty() && eka2l1::file_directory(lib_path, true).empty();
 
             // Nope ? We need to cycle through all possibilities
             for (std::size_t i = 0; i < search_paths.size(); i++) {
@@ -1388,6 +1396,13 @@ namespace eka2l1::hle {
 
                     if (only_once || !org_root_name.empty())
                         break;
+                }
+            }
+
+            // Symbian's loader resolves bare library names against already-loaded modules.
+            if (is_bare_name) {
+                if (codeseg_ptr loaded = kern_->get_by_name<kernel::codeseg>(get_e32_codeseg_name_from_path(name))) {
+                    return loaded;
                 }
             }
 

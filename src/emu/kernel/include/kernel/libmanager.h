@@ -212,6 +212,7 @@ namespace eka2l1 {
 
             void load_patch_libraries(const host_path &patch_folder);
             bool try_apply_patch(codeseg_ptr original);
+            void patch_codeseg(codeseg_ptr original, codeseg_ptr patch, const std::vector<patch_route_info> &routes);
 
             system *get_sys();
         };
