@@ -134,7 +134,7 @@
 
 namespace eka2l1::epoc {
     epoc::locale get_locale_info() {
-        epoc::locale locale;
+        epoc::locale locale{};
 
         // TODO: Move to common
 #if EKA2L1_PLATFORM(WIN32)
