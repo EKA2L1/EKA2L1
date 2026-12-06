@@ -1359,6 +1359,7 @@ namespace eka2l1::hle {
         if (!eka2l1::has_root_dir(lib_path)) {
             auto org_root_name = eka2l1::root_name(lib_path, true);
             auto fname = eka2l1::filename(lib_path, true);
+            const bool is_bare_name = !fname.empty() && org_root_name.empty() && eka2l1::file_directory(lib_path, true).empty();
 
             // Nope ? We need to cycle through all possibilities
             for (std::size_t i = 0; i < search_paths.size(); i++) {
@@ -1395,6 +1396,13 @@ namespace eka2l1::hle {
 
                     if (only_once || !org_root_name.empty())
                         break;
+                }
+            }
+
+            // Symbian's loader resolves bare library names against already-loaded modules.
+            if (is_bare_name) {
+                if (codeseg_ptr loaded = kern_->get_by_name<kernel::codeseg>(get_e32_codeseg_name_from_path(name))) {
+                    return loaded;
                 }
             }
 

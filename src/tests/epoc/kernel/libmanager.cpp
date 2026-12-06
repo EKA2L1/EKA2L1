@@ -112,3 +112,47 @@ TEST_CASE("rom_export_patching_uses_svc_trampoline_for_closely_spaced_exports", 
     REQUIRE(cpu->get_pc() == 0x52500300U);
     REQUIRE((cpu->get_cpsr() & 0x20U) == 0x20U);
 }
+
+TEST_CASE("lib_manager_load_resolves_bare_name_from_loaded_codeseg", "[kernel][libmanager]") {
+    config::state config;
+    config.cpu_backend = "dyncom";
+    config.cpu_load_save = false;
+    config::app_settings settings(&config);
+    std::unique_ptr<memory_system> memory;
+    system_create_components components;
+    components.conf_ = &config;
+    components.settings_ = &settings;
+
+    eka2l1::system sys(components);
+    sys.startup();
+
+    auto *kernel = sys.get_kernel_system();
+    kernel->get_ntimer()->stop();
+
+    memory = std::make_unique<memory_system>(nullptr, &config, mem::mem_model_type::multiple, false);
+    kernel->install_memory(memory.get());
+    kernel->set_epoc_version(epocver::epoc7);
+
+    auto *rom_chunk = kernel->create<kernel::chunk>(memory.get(), nullptr, "test_app_rom",
+        0, 0x1000, 0x1000, prot_read_write_exec, kernel::chunk_type::normal,
+        kernel::chunk_access::rom, kernel::chunk_attrib::none);
+    REQUIRE(rom_chunk != nullptr);
+
+    const address base = rom_chunk->base(nullptr).ptr_address();
+    kernel::codeseg_create_info magcore_info{};
+    magcore_info.full_path = guest_path(u"Z:\\System\\Apps\\STWarrior\\MAGCore.DLL");
+    magcore_info.code_base = base;
+    magcore_info.code_load_addr = base;
+    magcore_info.code_size = 0x100;
+    magcore_info.text_size = 0x100;
+    magcore_info.entry_point = base;
+
+    codeseg_ptr magcore_cs = kernel->create<kernel::codeseg>("magcore.dll", magcore_info);
+    REQUIRE(magcore_cs != nullptr);
+
+    hle::lib_manager *lib_mngr = kernel->get_lib_manager();
+    REQUIRE(lib_mngr->load(guest_path(u"MAGCORE.DLL")) == magcore_cs);
+    REQUIRE(lib_mngr->load(guest_path(u"")) == nullptr);
+    REQUIRE(lib_mngr->load(guest_path(u"C:MAGCORE.DLL")) == nullptr);
+    REQUIRE(lib_mngr->load(guest_path(u"Bin\\MAGCORE.DLL")) == nullptr);
+}
