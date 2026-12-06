@@ -165,6 +165,27 @@ TEST_CASE("Series 90 markers select the OS 7.0s contracts", "devices") {
     }
 }
 
+TEST_CASE("Series 60 2nd Edition markers select their Symbian OS contracts", "devices") {
+    const struct {
+        const char *name;
+        std::vector<const char *> markers;
+        epocver expected;
+    } cases[] = {
+        { "s60v2_0", { "Series60v2.0.sis" }, epocver::epoc7 },
+        { "s60v2_1", { "Series60v2.0.sis", "Series60v2.1.sis" }, epocver::epoc7 },
+        { "s60v2_6", { "Series60v2.1.sis", "Series60v2.6.sis" }, epocver::epoc80 },
+        { "s60v2_8", { "Series60v2.6.sis", "Series60v2.8.sis" }, epocver::epoc81a },
+    };
+
+    for (const auto &entry : cases) {
+        storage_test_env env(entry.name);
+        for (const char *marker : entry.markers) {
+            env.write_file(eka2l1::host_path{std::string("system/install/") + marker});
+        }
+        REQUIRE(loader::determine_rpkg_symbian_version(eka2l1::host_path{env.root}) == entry.expected);
+    }
+}
+
 TEST_CASE("deleting_an_isolated_device_takes_its_drives", "devices") {
     storage_test_env env("delete_isolated_device");
 
