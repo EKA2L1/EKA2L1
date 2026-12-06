@@ -532,8 +532,9 @@ namespace eka2l1 {
 
             get_lib_manager()->call_svc(ordinal);
 
-            // EKA1 does not use BX LR to jump back, they let kernel do it
-            if (is_eka1()) {
+            // EKA1 does not use BX LR to jump back, they let kernel do it.
+            // SVC #0xFF is an emulator ROM-patch trampoline that sets PC directly.
+            if (is_eka1() && (ordinal != 0xFF)) {
                 const std::uint32_t jump_back = cpu_->get_lr();
                 std::uint32_t cpsr = cpu_->get_cpsr() & ~0x20;
 
