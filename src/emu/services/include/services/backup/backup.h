@@ -21,6 +21,7 @@
 
 #include <kernel/server.h>
 #include <services/framework.h>
+#include <utils/reqsts.h>
 
 namespace eka2l1 {
     class backup_old_server : public service::typical_server {
@@ -30,6 +31,10 @@ namespace eka2l1 {
     };
 
     struct backup_old_session : public service::typical_session {
+        epoc::notify_info lock_change_notify_;
+        epoc::notify_info backup_op_notify_;
+        bool backup_op_observer_present_ = false;
+
         explicit backup_old_session(service::typical_server *serv, const kernel::uid ss_id, epoc::version client_version);
 
         void fetch(service::ipc_context *ctx) override;

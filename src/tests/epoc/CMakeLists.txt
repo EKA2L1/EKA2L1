@@ -72,6 +72,7 @@ set(CORE_TEST_FILES
     ${CMAKE_CURRENT_SOURCE_DIR}/services/posix.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/services/timezone/rules.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/services/centralrepo/creiniloader.cpp
+    ${CMAKE_CURRENT_SOURCE_DIR}/services/backup.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/services/sms/common.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/services/socket/opcodes.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/services/ui/input_language.cpp
