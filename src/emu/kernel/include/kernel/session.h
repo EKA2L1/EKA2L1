@@ -63,6 +63,14 @@ namespace eka2l1 {
             bool headless_;
             share_mode shmode_;
 
+            struct client_thread_handle_entry {
+                kernel::uid server_process_uid;
+                kernel::uid client_thread_uid;
+                kernel::handle handle;
+            };
+
+            std::vector<client_thread_handle_entry> client_thread_handles_;
+
         protected:
             int send(ipc_msg_ptr msg);
             ipc_msg_ptr get_free_msg();
@@ -80,6 +88,9 @@ namespace eka2l1 {
 
             int destroy() override;
             void detatch(const int code);
+
+            kernel::handle get_or_open_client_thread_handle(kernel::thread *server_thread, kernel::thread *client_thread);
+            void close_client_thread_handles();
 
             int send_receive_sync(const int function, const ipc_arg &args, eka2l1::ptr<epoc::request_status> request_sts);
             int send_receive(const int function, const ipc_arg &args, eka2l1::ptr<epoc::request_status> request_sts);

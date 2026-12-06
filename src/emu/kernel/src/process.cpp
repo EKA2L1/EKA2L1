@@ -381,6 +381,10 @@ namespace eka2l1::kernel {
         return process_handles.get_object(handle);
     }
 
+    int process::close_handle(const std::uint32_t handle) {
+        return process_handles.close(handle);
+    }
+
     bool process::run() {
         return kern->get_thread_scheduler()->schedule(&(*primary_thread));
     }
