@@ -113,11 +113,21 @@ namespace eka2l1::service {
             dat_hle->ipc_msg_handle = msg->id;
             dat_hle->function = msg->function;
             dat_hle->session_ptr = msg->session_ptr_lle;
-            dat_hle->client_thread_handle = kern->open_handle_with_thread(request_own_thread,
-                msg->own_thr, kernel::owner_type::thread);
+            if (msg->function == standard_ipc_message_disconnect) {
+                dat_hle->client_thread_handle = 0;
+                msg->thread_handle_low = 0;
+            } else if (msg->msg_session) {
+                // EKA1 CSession retains RMessage::Client() for the session lifetime without duplicating it.
+                dat_hle->client_thread_handle = msg->msg_session->get_or_open_client_thread_handle(
+                    request_own_thread, msg->own_thr);
+                msg->thread_handle_low = 0;
+            } else {
+                dat_hle->client_thread_handle = kern->open_handle_with_thread(request_own_thread,
+                    msg->own_thr, kernel::owner_type::process);
+                msg->thread_handle_low = dat_hle->client_thread_handle;
+            }
 
             std::copy(msg->args.args, msg->args.args + 4, dat_hle->args);
-            msg->thread_handle_low = dat_hle->client_thread_handle;
         } else {
             request_data = eka2l1::ptr<message2>(request_data.ptr_address() & ~1);
             message2 *dat_hle = request_data.get(request_own_thread->owning_process());

@@ -20,6 +20,7 @@ set(CORE_TEST_FILES
     ${CMAKE_CURRENT_SOURCE_DIR}/vfs_journal.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/kernel/svc.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/kernel/scheduler.cpp
+    ${CMAKE_CURRENT_SOURCE_DIR}/kernel/session.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/kernel/snapshot.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/kernel/ipc_arg.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/kernel/timer.cpp

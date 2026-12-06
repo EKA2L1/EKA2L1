@@ -279,6 +279,7 @@ namespace eka2l1::kernel {
         bool unregister_uid_type_change_callback(const std::size_t handle);
 
         kernel_obj_ptr get_object(const std::uint32_t handle);
+        int close_handle(const std::uint32_t handle);
 
         void *get_ptr_on_addr_space(address addr);
 

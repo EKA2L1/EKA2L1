@@ -103,7 +103,7 @@ namespace eka2l1 {
 
         void session::snapshot_state(kernel::state_archive &ar) {
             kernel_obj::snapshot_state(ar);
-            ar(msgs_pool, disconnect_msg_, in_progress_msgs_, cookie_address, associated_handle, headless_, shmode_);
+            ar(msgs_pool, disconnect_msg_, in_progress_msgs_, cookie_address, associated_handle, headless_, shmode_, client_thread_handles_);
         }
 
         void session::snapshot_shape(std::vector<std::uint64_t> &shape) const {
@@ -218,10 +218,63 @@ namespace eka2l1 {
                     }
                 }
             }
+
+            close_client_thread_handles();
+        }
+
+        kernel::handle session::get_or_open_client_thread_handle(kernel::thread *server_thread, kernel::thread *client_thread) {
+            if (!server_thread || !server_thread->owning_process() || !client_thread) {
+                return 0;
+            }
+
+            kernel::process *server_process = server_thread->owning_process();
+            const kernel::uid server_uid = server_process->unique_id();
+            const kernel::uid client_uid = client_thread->unique_id();
+
+            for (client_thread_handle_entry &entry : client_thread_handles_) {
+                if ((entry.server_process_uid == server_uid) && (entry.client_thread_uid == client_uid)) {
+                    if (server_process->get_object(entry.handle) == client_thread) {
+                        return entry.handle | 0x8000U;
+                    }
+
+                    const kernel::handle reopened = kern->open_handle_with_thread(server_thread, client_thread, kernel::owner_type::process);
+                    if (reopened == kernel::INVALID_HANDLE) {
+                        return 0;
+                    }
+
+                    entry.handle = reopened;
+                    return reopened | 0x8000U;
+                }
+            }
+
+            const kernel::handle h = kern->open_handle_with_thread(server_thread, client_thread, kernel::owner_type::process);
+            if (h == kernel::INVALID_HANDLE) {
+                return 0;
+            }
+
+            client_thread_handles_.push_back({ server_uid, client_uid, h });
+            return h | 0x8000U;
+        }
+
+        void session::close_client_thread_handles() {
+            if (!kern->is_wiping()) {
+                for (const client_thread_handle_entry &entry : client_thread_handles_) {
+                    kernel::process *svr_pr = kern->get_by_id<kernel::process>(entry.server_process_uid);
+                    if (svr_pr) {
+                        kernel_obj_ptr obj = svr_pr->get_object(entry.handle);
+                        if (obj && (obj->unique_id() == entry.client_thread_uid)) {
+                            svr_pr->close_handle(entry.handle);
+                        }
+                    }
+                }
+            }
+
+            client_thread_handles_.clear();
         }
 
         int session::destroy() {
             detatch(epoc::error_session_closed);
+            close_client_thread_handles();
 
             // Try to send a disconnect message. Headless session and use sync message.
             if (svr) {
