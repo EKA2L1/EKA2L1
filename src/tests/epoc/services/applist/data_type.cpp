@@ -18,8 +18,14 @@
  */
 
 #include <catch2/catch.hpp>
+#include <common/chunkyseri.h>
 #include <services/applist/applist.h>
 #include <services/applist/op.h>
+#include <utils/cardinality.h>
+
+#include <cstdint>
+#include <string>
+#include <vector>
 
 using namespace eka2l1;
 
@@ -64,4 +70,61 @@ TEST_CASE("app_for_data_type_matches_apparc_wildcard_priorities", "applist") {
     REQUIRE(find_data_type_handler({handler(6, {{0, "image/p?g"}})}, "image/png") == 6);
     REQUIRE(find_data_type_handler({handler(7, {{0, "application/*+xml"}})}, "application/atom+xml") == 7);
     REQUIRE(find_data_type_handler({handler(7, {{0, "application/*+xml"}})}, "application/atomxml") == 0);
+}
+
+TEST_CASE("supported_data_types_stream_matches_symbian_wire_format", "applist") {
+    REQUIRE(applist_request_oldarch_get_data_types_phase1 == 22);
+    REQUIRE(applist_request_oldarch_get_data_types_phase2 == 23);
+    REQUIRE(applist_request_s60v2_get_data_types_phase1 == 23);
+    REQUIRE(applist_request_s60v2_get_data_types_phase2 == 24);
+    REQUIRE(applist_request_trans_get_data_types_phase1 == 23);
+    REQUIRE(applist_request_trans_get_data_types_phase2 == 24);
+    REQUIRE(applist_request_get_data_types_phase1 == 31);
+    REQUIRE(applist_request_get_data_types_phase2 == 32);
+
+    common::chunkyseri measurer(nullptr, 0, common::SERI_MODE_MEASURE);
+    serialize_supported_data_types(measurer);
+
+    std::vector<std::uint8_t> buf(measurer.size());
+    common::chunkyseri writer(buf.data(), buf.size(), common::SERI_MODE_WRITE);
+    serialize_supported_data_types(writer);
+    REQUIRE(writer.size() == buf.size());
+
+    common::chunkyseri reader(buf.data(), buf.size(), common::SERI_MODE_READ);
+    utils::cardinality count;
+    count.serialize(reader);
+    REQUIRE(count.value() == 13);
+
+    // TDataType::InternalizeL reads an 8-bit descriptor (header LSB == 1) with no trailing UID.
+    std::vector<std::string> decoded;
+    decoded.reserve(count.value());
+    for (std::uint32_t i = 0; i < count.value(); ++i) {
+        utils::cardinality header;
+        header.serialize(reader);
+        REQUIRE((header.value() & 1U) == 1U);
+
+        const std::uint32_t len = header.value() >> 1;
+        std::string item(len, '\0');
+        reader.absorb_impl(reinterpret_cast<std::uint8_t *>(item.data()), len);
+        decoded.push_back(std::move(item));
+    }
+
+    REQUIRE(reader.left() == 0);
+
+    const std::vector<std::string> expected = {
+        "image/png",
+        "image/jpeg",
+        "image/bmp",
+        "audio/wav",
+        "audio/mpeg",
+        "audio/amr",
+        "audio/amr-wb",
+        "application/vnd.nokia.ringing-tone",
+        "video/mp4",
+        "text/html",
+        "text/xml",
+        "application/x-shockwave-flash",
+        "application/octet-stream"
+    };
+    REQUIRE(decoded == expected);
 }

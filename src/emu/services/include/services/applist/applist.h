@@ -45,6 +45,7 @@ namespace eka2l1 {
 
     namespace common {
         class ro_stream;
+        class chunkyseri;
     }
 
     namespace kernel {
@@ -118,6 +119,8 @@ namespace eka2l1 {
 
     epoc::uid find_data_type_handler(const std::vector<apa_app_registry> &registries,
         const std::string &mime_type, epoc::uid native_uid = 0);
+
+    void serialize_supported_data_types(common::chunkyseri &seri);
 
     /**
      * \brief Read registeration info from a stream.

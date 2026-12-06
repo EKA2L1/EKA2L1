@@ -50,34 +50,31 @@
 #include <config/config.h>
 
 namespace eka2l1 {
-    static const std::array<std::u16string, 13> RECOG_MIME_TYPES = {
-        u"image/png",
-        u"image/jpeg",
-        u"image/bmp",
-        u"audio/wav",
-        u"audio/mpeg",
-        u"audio/amr",
-        u"audio/amr-wb",
-        u"application/vnd.nokia.ringing-tone",
-        u"video/mp4",
-        u"text/html",
-        u"text/xml",
-        u"application/x-shockwave-flash",
-        u"application/octet-stream"
+    static const std::array<std::string, 13> RECOG_MIME_TYPES = {
+        "image/png",
+        "image/jpeg",
+        "image/bmp",
+        "audio/wav",
+        "audio/mpeg",
+        "audio/amr",
+        "audio/amr-wb",
+        "application/vnd.nokia.ringing-tone",
+        "video/mp4",
+        "text/html",
+        "text/xml",
+        "application/x-shockwave-flash",
+        "application/octet-stream"
     };
 
-    static void serialize_mime_arrays(common::chunkyseri &seri) {
+    void serialize_supported_data_types(common::chunkyseri &seri) {
         utils::cardinality card(static_cast<std::uint32_t>(RECOG_MIME_TYPES.size()));
         card.serialize(seri);
 
-        std::uint32_t uid = 0;
-
-        // Make copy
-        for (auto mime: RECOG_MIME_TYPES) {
-            epoc::absorb_des_string(mime, seri, true);
-            seri.absorb(uid);
+        // TDataType::ExternalizeL writes only the 8-bit iDataType descriptor; ParseDes() recomputes iUid on the client.
+        for (auto mime : RECOG_MIME_TYPES) {
+            epoc::absorb_des_string(mime, seri, false);
         }
-    } 
+    }
 
     static void populate_owned_files(common::chunkyseri &seri, apa_app_registry *reg) {
         std::uint32_t count = static_cast<std::uint32_t>(reg->ownership_list.size());
@@ -1302,9 +1299,18 @@ namespace eka2l1 {
 
     void applist_server::get_supported_data_types_phase1(service::ipc_context &ctx) {
         common::chunkyseri seri(nullptr, 0, common::SERI_MODE_MEASURE);
-        serialize_mime_arrays(seri);
+        serialize_supported_data_types(seri);
 
-        ctx.complete(static_cast<int>(seri.size()));
+        const std::int32_t size = static_cast<std::int32_t>(seri.size());
+
+        if (legacy_level() == APA_LEGACY_LEVEL_OLD) {
+            // 6.x/7.0 clients pass a TPckgBuf<TInt> in slot 0 and expect KErrNone.
+            ctx.complete(ctx.write_data_to_descriptor_argument<std::int32_t>(0, size)
+                ? epoc::error_none : epoc::error_argument);
+            return;
+        }
+
+        ctx.complete(size);
     }
 
     void applist_server::get_supported_data_types_phase2(service::ipc_context &ctx) {
@@ -1317,7 +1323,7 @@ namespace eka2l1 {
         }
 
         common::chunkyseri seri(nullptr, data_max_size, common::SERI_MODE_MEASURE);
-        serialize_mime_arrays(seri);
+        serialize_supported_data_types(seri);
 
         if (seri.size() > data_max_size) {
             ctx.complete(epoc::error_overflow);
@@ -1325,7 +1331,7 @@ namespace eka2l1 {
         }
 
         seri = common::chunkyseri(data_ptr, data_max_size, common::SERI_MODE_WRITE);
-        serialize_mime_arrays(seri);
+        serialize_supported_data_types(seri);
 
         ctx.set_descriptor_argument_length(0, static_cast<std::uint32_t>(seri.size()));
         ctx.complete(epoc::error_none);
@@ -1492,6 +1498,14 @@ namespace eka2l1 {
                 server<applist_server>()->get_app_icon_sizes(*ctx);
                 break;
 
+            case applist_request_oldarch_get_data_types_phase1:
+                server<applist_server>()->get_supported_data_types_phase1(*ctx);
+                break;
+
+            case applist_request_oldarch_get_data_types_phase2:
+                server<applist_server>()->get_supported_data_types_phase2(*ctx);
+                break;
+
             default:
                 LOG_ERROR(SERVICE_APPLIST, "Unimplemented applist opcode {}", ctx->msg->function);
                 ctx->complete(epoc::error_not_supported);
@@ -1548,6 +1562,14 @@ namespace eka2l1 {
 
             case applist_request_trans_start_app_without_returning_thread_id:
                 server<applist_server>()->launch_app(*ctx, false);
+                break;
+
+            case applist_request_trans_get_data_types_phase1:
+                server<applist_server>()->get_supported_data_types_phase1(*ctx);
+                break;
+
+            case applist_request_trans_get_data_types_phase2:
+                server<applist_server>()->get_supported_data_types_phase2(*ctx);
                 break;
 
             default:
