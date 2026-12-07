@@ -137,7 +137,7 @@ namespace eka2l1::control {
             auto *server = apps();
             kernel_lock guard(sys().get_kernel_system());
             for (auto &reg : server->get_registerations()) {
-                bool system_app = reg.land_drive == drive_z && reg.mandatory_info.uid < 0x10300000;
+                const bool system_app = reg.is_system_app();
                 if (reg.caps.is_hidden || (!include_system && system_app))
                     continue;
                 list.push_back({ { "uid", hex(reg.mandatory_info.uid) }, { "name", common::ucs2_to_utf8(reg.mandatory_info.long_caption.to_std_string(nullptr)) }, { "system", system_app } });

@@ -140,3 +140,18 @@ TEST_CASE("truncated_mime_list_preserves_mandatory_registration", "applist_regis
     REQUIRE(reg.mandatory_info.app_path.to_std_string(nullptr) == u"Z:\\MimeTest.exe");
     REQUIRE(reg.data_types.empty());
 }
+
+TEST_CASE("system_app_classification_uses_rom_drive", "applist_registeration") {
+    auto make_reg = [](drive_number drive, std::uint32_t uid) {
+        apa_app_registry reg;
+        reg.land_drive = drive;
+        reg.mandatory_info.uid = uid;
+        return reg;
+    };
+
+    CHECK(make_reg(drive_z, 0x10005902).is_system_app());
+    CHECK(make_reg(drive_z, 0x20001234).is_system_app());
+    CHECK_FALSE(make_reg(drive_c, 0x10200001).is_system_app());
+    CHECK_FALSE(make_reg(drive_d, 0x20004380).is_system_app());
+    CHECK_FALSE(make_reg(drive_e, 0x20004380).is_system_app());
+}

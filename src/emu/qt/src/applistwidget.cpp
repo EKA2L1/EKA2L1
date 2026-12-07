@@ -41,12 +41,7 @@
 
 static QSize ICON_GRID_SIZE = QSize(64, 64);
 static QSize ICON_GRID_SPACING_SIZE = QSize(20, 20);
-static constexpr std::uint32_t WARE_APP_UID_START = 0x10300000;
 static const char *J2ME_MODE_ENABLED_SETTING = "J2MEModeEnabled";
-
-static inline bool is_app_reg_system_app(const eka2l1::apa_app_registry *reg) {
-    return (reg->land_drive == drive_z) && (reg->mandatory_info.uid < WARE_APP_UID_START);
-}
 
 applist_search_bar::applist_search_bar(QWidget *parent)
     : QWidget(parent) {
@@ -444,7 +439,7 @@ void applist_widget::reload_whole_list() {
                 }
 
                 if (!registries[i].caps.is_hidden) {
-                    if (!hide_system_apps_ || (hide_system_apps_ && !is_app_reg_system_app(registries.data() + i))) {
+                    if (!hide_system_apps_ || !registries[i].is_system_app()) {
                         add_registeration_item_native(registries[i], static_cast<int>(i));
                     }
                 }
