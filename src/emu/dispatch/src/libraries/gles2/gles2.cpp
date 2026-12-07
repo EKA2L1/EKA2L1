@@ -1411,6 +1411,8 @@ APPLY_PENDING_ROUTES:
         if (framebuffer_need_reconfigure_) {
             if (!binded_framebuffer_) {
                 draw_surface_->scale_and_bind(this, drv);
+                // Rebinding resets the host viewport and may rescale the surface; re-emit guest viewport/scissor.
+                state_change_tracker_ |= STATE_CHANGED_VIEWPORT_RECT | STATE_CHANGED_SCISSOR_RECT;
             } else {
                 gles_framebuffer_object *fb_obj = get_binded_framebuffer_object_gles(this, controller);
                 if (!fb_obj) {
