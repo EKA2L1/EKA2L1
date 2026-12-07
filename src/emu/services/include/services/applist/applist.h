@@ -105,6 +105,11 @@ namespace eka2l1 {
 
         drive_number land_drive;
 
+        // ROM-resident registrations (Z:) ship with firmware; user-installed apps live on writable drives.
+        bool is_system_app() const {
+            return land_drive == drive_z;
+        }
+
         /**
          * @brief Get parameters to launch this app registry.
          * 

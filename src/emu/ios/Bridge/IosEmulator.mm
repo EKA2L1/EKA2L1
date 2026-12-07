@@ -1938,13 +1938,7 @@ namespace eka2l1::ios {
         entry.uid = reg.mandatory_info.uid;
         std::string name = eka2l1::common::ucs2_to_utf8(reg.mandatory_info.long_caption.to_std_string(nullptr));
         entry.name = [NSString stringWithUTF8String:name.c_str()];
-        // Anything staged on the ROM drive (Z) ships with the firmware, so it is
-        // a built-in/system app. User-installed packages land on a writable
-        // drive (C/E). The iOS home screen hides system apps by default and only
-        // offers uninstall for user apps, so treat the land drive as the sole
-        // signal — the Qt UID-range check let ROM apps with high UIDs slip
-        // through the "hide system apps" filter.
-        entry.system = (reg.land_drive == drive_z);
+        entry.system = reg.is_system_app();
         [out addObject:entry];
     }
     _lastAppList = out;

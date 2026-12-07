@@ -11,7 +11,9 @@
 #include <filesystem>
 #include <fstream>
 #include <future>
+#include <kernel/kernel.h>
 #include <mutex>
+#include <services/applist/applist.h>
 #include <thread>
 #include <system/devices.h>
 #include <system/epoc.h>
@@ -333,4 +335,74 @@ TEST_CASE("Native control status is available with no installed devices", "[cont
     const auto devices = call(control, { "GET", { "v1", "devices" }, {}, {}, {} });
     REQUIRE(devices.status == 200);
     CHECK(json::parse(devices.body)["devices"].items().empty());
+}
+
+TEST_CASE("Native control app listing classifies all ROM apps as system apps", "[control]") {
+    namespace fs = std::filesystem;
+    const auto root = fs::temp_directory_path() / ("eka-control-apps-" + std::to_string(std::chrono::steady_clock::now().time_since_epoch().count()));
+    fs::create_directories(root);
+    struct cleanup {
+        fs::path path;
+        ~cleanup() { fs::remove_all(path); }
+    } remove{ root };
+
+    eka2l1::config::state conf;
+    conf.storage = eka2l1::host_path{root.string() + "/"};
+    eka2l1::config::app_settings settings(&conf);
+    eka2l1::system_create_components components;
+    components.conf_ = &conf;
+    components.settings_ = &settings;
+    components.cache_root_ = conf.storage + "cache/";
+    eka2l1::system sys(components);
+    sys.startup();
+
+    auto applist = std::make_unique<eka2l1::applist_server>(&sys);
+    auto *applist_ptr = applist.get();
+    std::unique_ptr<eka2l1::service::server> generic_server = std::move(applist);
+    sys.get_kernel_system()->add_custom_server(generic_server);
+
+    auto make_app = [](drive_number drive, std::uint32_t uid, const std::u16string &name, bool hidden = false) {
+        eka2l1::apa_app_registry reg;
+        reg.land_drive = drive;
+        reg.mandatory_info.uid = uid;
+        reg.mandatory_info.long_caption.assign(nullptr, name);
+        reg.caps.is_hidden = hidden ? 1 : 0;
+        return reg;
+    };
+
+    // Call get_registerations() first so applist_server::init() marks AL_INITED before synthetic entries are pushed.
+    auto &regs = applist_ptr->get_registerations();
+    regs.push_back(make_app(drive_z, 0x10005902, u"Calculator"));
+    regs.push_back(make_app(drive_z, 0x20001234, u"RomGame"));
+    regs.push_back(make_app(drive_c, 0x10200001, u"LegacyUser"));
+    regs.push_back(make_app(drive_e, 0x20004380, u"InstalledGame"));
+    regs.push_back(make_app(drive_c, 0x20009999, u"HiddenApp", true));
+
+    native_frontend frontend;
+    frontend.get_system = [&] { return &sys; };
+    frontend.frames = [] { return 0; };
+    native_backend backend(std::move(frontend));
+    service control([&](request req, completion done) { done(backend.handle(req)); });
+
+    const auto user_res = call(control, { "GET", { "v1", "apps" }, {}, {}, {} });
+    REQUIRE(user_res.status == 200);
+    const auto user_apps = json::parse(user_res.body)["apps"].items();
+    REQUIRE(user_apps.size() == 2);
+    CHECK(user_apps[0]["uid"].string() == "0x10200001");
+    CHECK_FALSE(user_apps[0]["system"].boolean());
+    CHECK(user_apps[1]["uid"].string() == "0x20004380");
+    CHECK_FALSE(user_apps[1]["system"].boolean());
+
+    const auto all_res = call(control, { "GET", { "v1", "apps" }, { { "system", "1" } }, {}, {} });
+    REQUIRE(all_res.status == 200);
+    const auto all_apps = json::parse(all_res.body)["apps"].items();
+    REQUIRE(all_apps.size() == 4);
+    CHECK(all_apps[0]["uid"].string() == "0x10005902");
+    CHECK(all_apps[0]["system"].boolean());
+    CHECK(all_apps[1]["uid"].string() == "0x20001234");
+    CHECK(all_apps[1]["system"].boolean());
+    CHECK(all_apps[2]["uid"].string() == "0x10200001");
+    CHECK_FALSE(all_apps[2]["system"].boolean());
+    CHECK(all_apps[3]["uid"].string() == "0x20004380");
+    CHECK_FALSE(all_apps[3]["system"].boolean());
 }
