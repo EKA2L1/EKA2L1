@@ -174,7 +174,7 @@ namespace eka2l1::loader {
         bool found = false;
 
         while (directory->next_entry(entry) >= 0) {
-            if (entry.type == common::FILE_DIRECTORY) {
+            if (common::is_dir(sis_path.join(entry.name))) {
                 continue;
             }
 
@@ -335,7 +335,7 @@ namespace eka2l1::loader {
         bool found = false;
 
         while (directory->next_entry(entry) >= 0) {
-            if (entry.type == common::FILE_DIRECTORY) {
+            if (common::is_dir(sis_path.join(entry.name))) {
                 continue;
             }
 

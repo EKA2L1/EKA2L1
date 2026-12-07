@@ -179,11 +179,30 @@ TEST_CASE("Series 60 2nd Edition markers select their Symbian OS contracts", "de
 
     for (const auto &entry : cases) {
         storage_test_env env(entry.name);
+        const host_path directory_marker = env.root.join(eka2l1::host_path{"system/install/Series60v5.2.sis"});
+        common::create_directories(directory_marker);
+        REQUIRE(common::is_dir(directory_marker));
         for (const char *marker : entry.markers) {
             env.write_file(eka2l1::host_path{std::string("system/install/") + marker});
         }
         REQUIRE(loader::determine_rpkg_symbian_version(eka2l1::host_path{env.root}) == entry.expected);
     }
+}
+
+TEST_CASE("SIS product detection ignores directories named like markers", "devices") {
+    storage_test_env env("sis_product_marker");
+    const host_path marker{"system/install/dev9300.sis"};
+    const host_path marker_path = env.root.join(marker);
+    common::create_directories(marker_path);
+    REQUIRE(common::is_dir(marker_path));
+
+    std::string manufacturer, firmcode, model;
+    REQUIRE_FALSE(loader::determine_rpkg_product_info(env.root, manufacturer, firmcode, model));
+
+    common::delete_folder(marker_path);
+    env.write_file(marker);
+    REQUIRE(loader::determine_rpkg_product_info(env.root, manufacturer, firmcode, model));
+    REQUIRE(firmcode == "RAE-6");
 }
 
 TEST_CASE("deleting_an_isolated_device_takes_its_drives", "devices") {
