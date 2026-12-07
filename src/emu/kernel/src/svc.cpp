@@ -1290,7 +1290,7 @@ namespace eka2l1::epoc {
         process_ptr pr = kern->crr_process();
 
         const std::string server_name = server_name_des.get(pr)->to_std_string(pr);
-        server_ptr server = kern->get_by_name<service::server>(server_name);
+        server_ptr server = kern->get_by_name_and_type<service::server>(server_name, kernel::object_type::server, /*ignore_case=*/true);
 
         if (!server) {
             LOG_TRACE(KERNEL, "Create session to unexist server: {}", server_name);
@@ -3900,7 +3900,7 @@ namespace eka2l1::epoc {
         }
 
         std::string server_name = common::ucs2_to_utf8(name_des->to_std_string(target_process));
-        server_ptr server = kern->get_by_name<service::server>(server_name);
+        server_ptr server = kern->get_by_name_and_type<service::server>(server_name, kernel::object_type::server, /*ignore_case=*/true);
 
         if (!server) {
             LOG_TRACE(KERNEL, "Create session to unexist server: {}", server_name);
