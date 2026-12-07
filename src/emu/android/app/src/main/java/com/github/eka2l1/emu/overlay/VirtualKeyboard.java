@@ -68,6 +68,7 @@ public class VirtualKeyboard implements Overlay, Runnable {
         private RectF rect;
         private int keyCode, secondKeyCode;
         private final String label;
+        private final String displayText;
         private boolean selected;
         private boolean visible;
         private boolean opaque = true;
@@ -76,8 +77,13 @@ public class VirtualKeyboard implements Overlay, Runnable {
         private int iconColor;
 
         VirtualKey(int keyCode, String label) {
+            this(keyCode, label, label);
+        }
+
+        VirtualKey(int keyCode, String label, String displayText) {
             this.keyCode = keyCode;
             this.label = label;
+            this.displayText = displayText;
             this.visible = true;
             rect = new RectF();
         }
@@ -87,7 +93,7 @@ public class VirtualKeyboard implements Overlay, Runnable {
             this.secondKeyCode = secondKeyCode;
         }
 
-        // Drawn in place of the label, which still names the key in the settings.
+        // The label names the key in settings even when its face uses an icon.
         void setIcon(Drawable icon, int color) {
             this.icon = icon == null ? null : icon.mutate();
             this.iconColor = color;
@@ -172,7 +178,7 @@ public class VirtualKeyboard implements Overlay, Runnable {
                 icon.setTint(iconColor == 0 ? fgColor : (fgColor & 0xFF000000) | (iconColor & 0x00FFFFFF));
                 icon.draw(g);
             } else {
-                g.drawText(label, rect.centerX(), rect.centerY() - textCenterOffset, textPaint);
+                g.drawText(displayText, rect.centerX(), rect.centerY() - textCenterOffset, textPaint);
             }
         }
 
@@ -389,11 +395,8 @@ public class VirtualKeyboard implements Overlay, Runnable {
         keypad[KEY_STAR] = new VirtualKey(Keycode.KEY_STAR, "*");
         keypad[KEY_POUND] = new VirtualKey(Keycode.KEY_POUND, "#");
 
-        // The phone keys carry symbols, which leaves every letter to the letter keys.
-        keypad[KEY_SOFT_LEFT] = new VirtualKey(Keycode.KEY_SOFT_LEFT, context.getString(R.string.virtual_key_soft_left));
-        keypad[KEY_SOFT_LEFT].setIcon(AppCompatResources.getDrawable(context, R.drawable.ic_vk_soft_left), 0);
-        keypad[KEY_SOFT_RIGHT] = new VirtualKey(Keycode.KEY_SOFT_RIGHT, context.getString(R.string.virtual_key_soft_right));
-        keypad[KEY_SOFT_RIGHT].setIcon(AppCompatResources.getDrawable(context, R.drawable.ic_vk_soft_right), 0);
+        keypad[KEY_SOFT_LEFT] = new VirtualKey(Keycode.KEY_SOFT_LEFT, context.getString(R.string.virtual_key_soft_left), "L");
+        keypad[KEY_SOFT_RIGHT] = new VirtualKey(Keycode.KEY_SOFT_RIGHT, context.getString(R.string.virtual_key_soft_right), "R");
 
         // Retired, never shown. It keeps its slot because saved layouts name snap origins by index.
         keypad[KEY_DIAL] = new VirtualKey(Keycode.KEY_SEND, "");
