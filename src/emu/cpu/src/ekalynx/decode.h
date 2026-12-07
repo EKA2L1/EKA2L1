@@ -143,7 +143,8 @@ namespace eka2l1::arm::ekalynx {
             else if ((bits & 0x0e1000d0) == 0x000000d0 && (bits & 0x01200000) != 0x00200000 && !((bits >> 12) & 1)
                 && rd < 14 && ((bits & (1u << 22)) || (!(bits & 0xf00) && rm != 15)))
                 op = opcode::double_transfer;
-            else if ((bits & 0x0fff0ff0) == 0x016f0f10)
+            // Bits [19:16] and [11:8] are SBO; OpenVG's JIT emits them as zero.
+            else if ((bits & 0x0ff000f0) == 0x01600010)
                 op = opcode::count_leading_zeros;
             else if ((bits & 0x0f900ff0) == 0x01000050)
                 op = opcode::saturating_add_sub;
