@@ -45,6 +45,7 @@ namespace eka2l1::arm {
 
     class dynarmic_core_cp15 : public Dynarmic::A32::Coprocessor {
         std::uint32_t uprw;
+        std::uint32_t uro;
         std::uint32_t data_sync_barrier;
         std::uint32_t data_memory_barrier;
 
@@ -53,6 +54,7 @@ namespace eka2l1::arm {
 
         explicit dynarmic_core_cp15()
             : uprw(0)
+            , uro(0)
             , data_sync_barrier(0)
             , data_memory_barrier(0) {
         }
@@ -96,6 +98,9 @@ namespace eka2l1::arm {
 
         CallbackOrAccessOneWord CompileGetOneWord(bool two, unsigned opc1, coproc_reg CRn, coproc_reg CRm,
             unsigned opc2) override {
+            if (!two && (CRn == coproc_reg::C13) && (CRm == coproc_reg::C0) && (opc1 == 0) && (opc2 == 3)) {
+                return &uro;
+            }
             if ((CRn == coproc_reg::C13) && (CRm == coproc_reg::C0) && (opc1 == 0) && (opc2 == 2)) {
                 return &uprw;
             }
