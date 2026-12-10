@@ -2734,6 +2734,19 @@ int main(int argc, char **argv) {
     auto da = make_dynarmic_env();
     coverage cov;
 
+    {
+        program p;
+        p.init[3] = 0x12345678;
+        p.budget = 1;
+        push32(p.code, 0xee1d3f70); // MRC r3, TPIDRURO
+        install(*da, p);
+        const auto state = execute(*da, p);
+        if (state.reg[3] != 0) {
+            std::puts("[FAIL] Dynarmic TPIDRURO initial value");
+            ++failures;
+        }
+    }
+
     failures += check_user_instructions(*dc, *da, ekalynx, base_seed, cov);
     if (ekalynx) {
         for (unsigned budget : { 1u, 2u }) {
