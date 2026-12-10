@@ -134,6 +134,14 @@ target_sources(${EKA2L1_IOS_APP} PRIVATE ${EKA2L1_IOS_PATCH_FILES})
 set_source_files_properties(${EKA2L1_IOS_PATCH_FILES} PROPERTIES
     MACOSX_PACKAGE_LOCATION "emures/patch")
 
+# emures/compat: the shipped per-app settings and panic blacklist. app_settings
+# loads them first and layers the user's own Documents/data/compat on top.
+file(GLOB EKA2L1_IOS_COMPAT_FILES
+    "${CMAKE_CURRENT_SOURCE_DIR}/../../../miscs/compat/*")
+target_sources(${EKA2L1_IOS_APP} PRIVATE ${EKA2L1_IOS_COMPAT_FILES})
+set_source_files_properties(${EKA2L1_IOS_COMPAT_FILES} PROPERTIES
+    MACOSX_PACKAGE_LOCATION "emures/compat")
+
 target_include_directories(${EKA2L1_IOS_APP} PRIVATE "${EKA2L1_IOS_BRIDGE_DIR}")
 target_compile_definitions(${EKA2L1_IOS_APP} PRIVATE GLES_SILENCE_DEPRECATION)
 
