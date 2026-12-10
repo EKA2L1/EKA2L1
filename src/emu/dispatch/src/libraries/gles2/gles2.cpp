@@ -27,6 +27,9 @@
 #include <services/window/screen.h>
 #include <kernel/kernel.h>
 
+#include <cmath>
+#include <type_traits>
+
 namespace eka2l1::dispatch {
     std::string get_es2_extensions(drivers::graphics_driver *driver) {
         std::string original_list = GLES2_STATIC_STRING_EXTENSIONS;
@@ -1573,6 +1576,21 @@ APPLY_PENDING_ROUTES:
         return true;
     }
 
+    static std::uint32_t driver_blend_equation_to_gl_enum(const drivers::blend_equation eq) {
+        switch (eq) {
+        case drivers::blend_equation::sub:
+            return GL_FUNC_SUBTRACT_EMU;
+
+        case drivers::blend_equation::isub:
+            return GL_FUNC_REVERSE_SUBTRACT_EMU;
+
+        default:
+            break;
+        }
+
+        return GL_FUNC_ADD_EMU;
+    }
+
     template <typename T>
     bool get_data_impl_es2(egl_context_es2 *ctx, drivers::graphics_driver *drv, std::uint32_t pname, T *params, std::uint32_t scale_factor) {
         switch (pname) {
@@ -1603,6 +1621,35 @@ APPLY_PENDING_ROUTES:
 
         case GL_TEXTURE_BINDING_2D_EMU:
             *params = static_cast<T>(ctx->texture_units_[ctx->active_texture_unit_]);
+            break;
+
+        case GL_CURRENT_PROGRAM_EMU:
+            *params = static_cast<T>(ctx->using_program_ ? ctx->using_program_->client_handle() : 0);
+            break;
+
+        // GLES 2.0 has separate RGB and alpha blend state (section 4.1.7).
+        case GL_BLEND_SRC_RGB_EMU:
+            *params = static_cast<T>(driver_blend_factor_to_gl_enum(ctx->source_blend_factor_rgb_));
+            break;
+
+        case GL_BLEND_DST_RGB_EMU:
+            *params = static_cast<T>(driver_blend_factor_to_gl_enum(ctx->dest_blend_factor_rgb_));
+            break;
+
+        case GL_BLEND_SRC_ALPHA_EMU:
+            *params = static_cast<T>(driver_blend_factor_to_gl_enum(ctx->source_blend_factor_a_));
+            break;
+
+        case GL_BLEND_DST_ALPHA_EMU:
+            *params = static_cast<T>(driver_blend_factor_to_gl_enum(ctx->dest_blend_factor_a_));
+            break;
+
+        case GL_BLEND_EQUATION_RGB_EMU:
+            *params = static_cast<T>(driver_blend_equation_to_gl_enum(ctx->blend_equation_rgb_));
+            break;
+
+        case GL_BLEND_EQUATION_ALPHA_EMU:
+            *params = static_cast<T>(driver_blend_equation_to_gl_enum(ctx->blend_equation_a_));
             break;
 
         default:
@@ -2960,7 +3007,105 @@ APPLY_PENDING_ROUTES:
         ctx->attributes_[index].normalized_ = normalized;
         ctx->attrib_changed_ = true;
     }
-    
+
+    template <typename T>
+    static void get_vertex_attrib_gles2(system *sys, std::uint32_t index, std::uint32_t pname, T *params) {
+        egl_context_es2 *ctx = get_es2_active_context(sys);
+        if (!ctx) {
+            return;
+        }
+
+        dispatcher *dp = sys->get_dispatcher();
+        dispatch::egl_controller &controller = dp->get_egl_controller();
+
+        if (index >= GLES2_EMU_MAX_VERTEX_ATTRIBS_COUNT) {
+            controller.push_error(ctx, GL_INVALID_VALUE);
+            return;
+        }
+
+        if (!params) {
+            return;
+        }
+
+        const gles2_vertex_attrib &attrib = ctx->attributes_[index];
+
+        switch (pname) {
+        case GL_VERTEX_ATTRIB_ARRAY_ENABLED_EMU:
+            *params = static_cast<T>((ctx->attributes_enabled_ & (1 << index)) ? 1 : 0);
+            break;
+
+        case GL_VERTEX_ATTRIB_ARRAY_SIZE_EMU:
+            *params = static_cast<T>(attrib.size_);
+            break;
+
+        case GL_VERTEX_ATTRIB_ARRAY_STRIDE_EMU:
+            *params = static_cast<T>(attrib.stride_);
+            break;
+
+        case GL_VERTEX_ATTRIB_ARRAY_TYPE_EMU:
+            *params = static_cast<T>(attrib.data_type_);
+            break;
+
+        case GL_VERTEX_ATTRIB_ARRAY_NORMALIZED_EMU:
+            *params = static_cast<T>(attrib.normalized_ ? 1 : 0);
+            break;
+
+        case GL_VERTEX_ATTRIB_ARRAY_BUFFER_BINDING_EMU:
+            *params = static_cast<T>(attrib.buffer_obj_);
+            break;
+
+        case GL_CURRENT_VERTEX_ATTRIB_EMU:
+            // glVertexAttrib{1,2,3}f fill the missing components with 0, 0 and 1,
+            // and the initial value is (0, 0, 0, 1).
+            for (std::uint32_t i = 0; i < 4; i++) {
+                const float value = (i < attrib.constant_vcomp_count_) ? attrib.constant_data_[i] : ((i == 3) ? 1.0f : 0.0f);
+                if constexpr (std::is_floating_point_v<T>) {
+                    params[i] = value;
+                } else {
+                    params[i] = static_cast<T>(std::lround(value));
+                }
+            }
+            break;
+
+        default:
+            controller.push_error(ctx, GL_INVALID_ENUM);
+            break;
+        }
+    }
+
+    BRIDGE_FUNC_LIBRARY(void, gl_get_vertex_attrib_iv_emu, std::uint32_t index, std::uint32_t pname, std::int32_t *params) {
+        get_vertex_attrib_gles2(sys, index, pname, params);
+    }
+
+    BRIDGE_FUNC_LIBRARY(void, gl_get_vertex_attrib_fv_emu, std::uint32_t index, std::uint32_t pname, float *params) {
+        get_vertex_attrib_gles2(sys, index, pname, params);
+    }
+
+    BRIDGE_FUNC_LIBRARY(void, gl_get_vertex_attrib_pointerv_emu, std::uint32_t index, std::uint32_t pname, std::uint32_t *pointer) {
+        egl_context_es2 *ctx = get_es2_active_context(sys);
+        if (!ctx) {
+            return;
+        }
+
+        dispatcher *dp = sys->get_dispatcher();
+        dispatch::egl_controller &controller = dp->get_egl_controller();
+
+        if (index >= GLES2_EMU_MAX_VERTEX_ATTRIBS_COUNT) {
+            controller.push_error(ctx, GL_INVALID_VALUE);
+            return;
+        }
+
+        if (pname != GL_VERTEX_ATTRIB_ARRAY_POINTER_EMU) {
+            controller.push_error(ctx, GL_INVALID_ENUM);
+            return;
+        }
+
+        // The guest pointer or buffer offset, as given to glVertexAttribPointer.
+        if (pointer) {
+            *pointer = ctx->attributes_[index].offset_;
+        }
+    }
+
     BRIDGE_FUNC_LIBRARY(void, gl_bind_attrib_location_emu, std::uint32_t program, std::uint32_t index, const char *name) {
         egl_context_es2 *ctx = get_es2_active_context(sys);
         if (!ctx) {

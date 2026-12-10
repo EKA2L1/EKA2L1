@@ -302,11 +302,12 @@ namespace eka2l1::dispatch {
         void snapshot_state(kernel::state_archive &ar) override;
     };
 
+    // Initial values from the GLES specification: four floats, tightly packed, no pointer.
     struct gles_vertex_attrib {
-        std::int32_t size_;
-        std::uint32_t data_type_;
-        std::int32_t stride_;
-        std::uint32_t offset_;
+        std::int32_t size_ = 4;
+        std::uint32_t data_type_ = GL_FLOAT_EMU;
+        std::int32_t stride_ = 0;
+        std::uint32_t offset_ = 0;
         std::uint32_t buffer_obj_ = 0;
     };
 
