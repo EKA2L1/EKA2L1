@@ -48,10 +48,13 @@ namespace eka2l1::config {
 #undef SETTING
     }
 
-    static void deserialize_app_setting(YAML::Node &node, app_setting &setting) {
+    // With keep_missing, keys absent from the node leave the current value instead of resetting it.
+    static void deserialize_app_setting(YAML::Node &node, app_setting &setting, const bool keep_missing = false) {
 #define SETTING(name, variable, default_val)                                  \
     try {                                                                     \
-        setting.variable = node[#name].as<decltype(app_setting::variable)>(); \
+        if (!keep_missing || node[#name]) {                                   \
+            setting.variable = node[#name].as<decltype(app_setting::variable)>(); \
+        }                                                                     \
     } catch (std::exception & e) {                                            \
         /*LOG_TRACE(CONFIG, "{}", e.what());*/                                \
         setting.variable = default_val;                                       \
@@ -82,6 +85,12 @@ namespace eka2l1::config {
     static const char *COMPAT_DIR_PATH = "compat\\";
 
     bool app_settings::load_all_settings() {
+        // Ports that ship compat settings read-only (iOS) load those first, then layer the user's on top.
+        const host_path bundled_compat = runtime_resource_path(host_path{ "compat" });
+        if (bundled_compat != "compat") {
+            load_settings_from_dir(bundled_compat, false);
+        }
+
         host_path current_dir;
         common::get_current_directory(current_dir);
 
@@ -92,7 +101,11 @@ namespace eka2l1::config {
             return true;
         }
 
-        auto setting_folder = common::make_directory_iterator(compat_full, "*.yml");
+        return load_settings_from_dir(compat_full, true);
+    }
+
+    bool app_settings::load_settings_from_dir(const host_path &compat_dir, const bool overlay) {
+        auto setting_folder = common::make_directory_iterator(compat_dir, "*.yml");
         if (!setting_folder) {
             return false;
         }
@@ -107,7 +120,6 @@ namespace eka2l1::config {
                 const epoc::uid uid = fname.as_int<std::uint32_t>(0, 16);
 
                 if (uid != 0) {
-                    app_setting target_setting;
                     YAML::Node the_node;
 
                     try {
@@ -127,8 +139,14 @@ namespace eka2l1::config {
                         continue;
                     }
 
-                    deserialize_app_setting(the_node, target_setting);
-                    settings_.emplace(uid, target_setting);
+                    auto existing = settings_.find(uid);
+                    if (overlay && (existing != settings_.end())) {
+                        deserialize_app_setting(the_node, existing->second, true);
+                    } else {
+                        app_setting target_setting;
+                        deserialize_app_setting(the_node, target_setting);
+                        settings_.insert_or_assign(uid, target_setting);
+                    }
                 }
             }
         }

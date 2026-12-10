@@ -19,6 +19,8 @@
 
 #pragma once
 
+#include <common/path_types.h>
+
 #include <cstdint>
 #include <map>
 #include <string>
@@ -43,8 +45,8 @@ namespace eka2l1::config {
         std::string filter_shader_name;
         bool child_inherit_setting;
 
-        // Hack through game crashed around T9 log. Force *.dll and *.rsc global search to go through z:\system\t9ldb 
-        // Designed for ONE (N-Gage)
+        // Hide the session path from relative *.dll and *.rsc searches so T9 finds its language
+        // database under z:\system\t9ldb. Designed for ONE (N-Gage), which changes the default path.
         bool t9_bypass_hack;
 
         explicit app_setting();
@@ -56,6 +58,7 @@ namespace eka2l1::config {
 
     protected:
         bool load_all_settings();
+        bool load_settings_from_dir(const host_path &compat_dir, const bool overlay);
         void save_setting(const epoc::uid id, const app_setting &setting);
 
     public:

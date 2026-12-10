@@ -49,7 +49,9 @@ namespace eka2l1 {
         kernel_system *kern = ctx->sys->get_kernel_system();
 
         if (kern->is_eka1()) {
-            static constexpr const char16_t *T9LDB_PATH_FULL = u"Z:\\system\\t9ldb\\";
+            // A missing folder makes TFindFile fall through to its explicit z:\system\t9ldb\ path,
+            // so the name it returns points at the file that was actually found.
+            static constexpr const char16_t *T9_HIDDEN_PATH = u"Z:\\system\\t9ldb\\nonexistent\\";
 
             // Check for T9 hack
             config::app_settings *settings = kern->get_app_settings();
@@ -57,7 +59,7 @@ namespace eka2l1 {
 
             if (setting && setting->t9_bypass_hack) {
                 if ((dir.value() == u"*.dll") || ((dir.value() == u"*.rsc"))) {
-                    path_relative = guest_path(T9LDB_PATH_FULL);
+                    path_relative = guest_path(T9_HIDDEN_PATH);
                 }
             }
         }
