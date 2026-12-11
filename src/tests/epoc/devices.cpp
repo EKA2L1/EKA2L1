@@ -29,6 +29,7 @@
 
 #include <algorithm>
 #include <fstream>
+#include <string_view>
 
 using namespace eka2l1;
 
@@ -92,13 +93,13 @@ namespace {
             common::delete_folder(root);
         }
 
-        void write_file(const host_path &relative) {
+        void write_file(const host_path &relative, std::string_view contents = "data") {
             const host_path full = add_path(root, relative);
             common::create_directories(eka2l1::host_path{eka2l1::file_directory(full)});
 
             std::ofstream stream(full.c_str(), std::ios::binary);
             REQUIRE(stream.good());
-            stream << "data";
+            stream << contents;
         }
 
         bool has(const host_path &relative) const {
@@ -244,6 +245,31 @@ TEST_CASE("isolated_drives_persist_in_devices_yml", "devices") {
     REQUIRE(reloaded.total() == 2);
     REQUIRE(reloaded.get("RM-707")->isolated_drives);
     REQUIRE_FALSE(reloaded.get("RM-409")->isolated_drives);
+}
+
+TEST_CASE("device reload reads the language list from a mixed-case ROM path", "[devices]") {
+    storage_test_env env("rom_languages");
+    constexpr char languages[] = "\xff\xfe" "3\0" "1\0,\0d\0\r\0\n\0";
+    env.write_file(host_path{"drives/z/rh-29/System/BootData/Languages.txt"},
+        std::string_view(languages, sizeof(languages) - 1));
+
+    config::state conf;
+    conf.storage = env.root;
+    {
+        device_manager manager(&conf);
+        REQUIRE(manager.add_new_device("RH-29", "N-Gage QD", "Nokia", epocver::epoc6, 0, false) == add_device_none);
+        const auto *qd = manager.get("RH-29");
+        REQUIRE(qd);
+        REQUIRE(qd->languages == std::vector<int>{31});
+        REQUIRE(qd->default_language_code == 31);
+        manager.save_devices();
+    }
+
+    device_manager reloaded(&conf);
+    const auto *qd = reloaded.get("RH-29");
+    REQUIRE(qd);
+    REQUIRE(qd->languages == std::vector<int>{31});
+    REQUIRE(qd->default_language_code == 31);
 }
 
 TEST_CASE("devices_yml_without_isolation_key_is_shared", "devices") {
