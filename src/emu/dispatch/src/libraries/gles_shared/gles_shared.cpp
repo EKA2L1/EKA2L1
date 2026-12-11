@@ -313,6 +313,10 @@ namespace eka2l1::dispatch {
                 res = drivers::addressing_option::clamp_to_edge;
                 break;
 
+            case GL_MIRRORED_REPEAT_EMU:
+                res = drivers::addressing_option::mirrored_repeat;
+                break;
+
             default:
                 return false;
         }
