@@ -331,8 +331,11 @@ namespace eka2l1 {
 
         std::vector<int> languages;
         int default_language = -1;
-        const auto lang_path = eka2l1::add_path(conf->storage, "/drives/z/" + common::lowercase_string(firmcode) + (ver < epocver::eka2 ? "/system/bootdata/languages.txt" : "/resource/bootdata/languages.txt"));
-        common::dynamic_ifile ifile(eka2l1::host_path{lang_path});
+        const host_path rom_root = add_path(conf->storage, "drives/z/" + common::lowercase_string(firmcode));
+        const host_path lang_path = rom_root.resolve_guest(ver < epocver::eka2
+                ? u"system\\bootdata\\languages.txt"
+                : u"resource\\bootdata\\languages.txt");
+        common::dynamic_ifile ifile(lang_path);
         if (ifile.fail()) {
             LOG_ERROR(SYSTEM, "Fail to load languages.txt file! (Searched path: {}).", lang_path);
         } else {
