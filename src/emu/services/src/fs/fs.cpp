@@ -398,6 +398,12 @@ namespace eka2l1 {
 
         io_system *io = ctx->sys->get_io_system();
 
+        // A missing source is reported as such, and leaves the destination alone.
+        if (!io->exist(eka2l1::guest_path{ target })) {
+            ctx->complete(epoc::error_not_found);
+            return;
+        }
+
         // If exists, delete it so the new file can be replaced
         if (io->exist(eka2l1::guest_path{dest})) {
             io->journal().touch(dest);
