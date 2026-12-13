@@ -944,6 +944,175 @@ namespace eka2l1::hle {
         return true;
     }
 
+    // The code address of a ROM image copied out of an EKA1 ROM, or 0 if the stream holds something else.
+    static address peek_rom_image_code_address(common::ro_stream *stream, const epocver ver) {
+        static constexpr std::uint32_t UID1_DLL = 0x10000079;
+        static constexpr std::uint32_t UID1_EXE = 0x1000007A;
+
+        if (stream->size() <= loader::rom_image_header_file_size(ver)) {
+            return 0;
+        }
+
+        const std::uint64_t saved = stream->tell();
+        std::uint32_t head[6] = {};
+        const bool read_ok = (stream->read(head, sizeof(head)) == sizeof(head));
+        stream->seek(saved, common::seek_where::beg);
+
+        if (!read_ok || ((head[0] != UID1_DLL) && (head[0] != UID1_EXE))) {
+            return 0;
+        }
+
+        // Not a ROM image if the code does not sit in the ROM address range (an E32 image has a checksum there).
+        if ((head[5] < mem::rom_eka1) || (head[5] >= mem::kern_mapping_eka1)) {
+            return 0;
+        }
+
+        return head[5];
+    }
+
+    // Some EKA1 ROM dumps stop short of the image: the files of the variant area past the end of the
+    // dump are only present in the Z: dump, as verbatim ROM images linked at addresses beyond the ROM.
+    // Map all of them in one block, so that they and their dependencies resolve like ROM files.
+    void lib_manager::stage_images_outside_core() {
+        if (tail_images_staged_ || !kern_->is_eka1()) {
+            return;
+        }
+
+        tail_images_staged_ = true;
+
+        struct outside_image {
+            guest_path path_;
+            address base_;
+            std::uint64_t size_;
+        };
+
+        std::vector<outside_image> images;
+        std::vector<guest_path> dirs{ guest_path(std::u16string(1, drive_to_char16(rom_drv_)) + u":\\") };
+
+        while (!dirs.empty()) {
+            const guest_path dir_path = dirs.back();
+            dirs.pop_back();
+
+            auto dir = io_->open_dir(dir_path, {}, io_attrib_include_file | io_attrib_include_dir);
+            if (!dir) {
+                continue;
+            }
+
+            while (auto entry = dir->get_next_entry()) {
+                guest_path full = guest_path(common::utf8_to_ucs2(entry->full_path));
+
+                if (entry->type == io_component_type::dir) {
+                    if (!full.empty() && full.back() != u'\\') {
+                        full += u'\\';
+                    }
+
+                    dirs.push_back(full);
+                    continue;
+                }
+
+                symfile f = io_->open_file(full, READ_MODE | BIN_MODE | additional_mode_);
+                if (!f || f->is_in_rom()) {
+                    continue;
+                }
+
+                eka2l1::ro_file_stream stream(f.get());
+                const address code_address = peek_rom_image_code_address(reinterpret_cast<common::ro_stream *>(&stream), kern_->get_epoc_version());
+
+                if ((code_address == 0) || mem_->get_real_pointer(code_address)) {
+                    continue;
+                }
+
+                images.push_back({ full, code_address - loader::rom_image_header_file_size(kern_->get_epoc_version()), stream.size() });
+            }
+        }
+
+        if (images.empty()) {
+            return;
+        }
+
+        address low = images.front().base_;
+        std::uint64_t high = 0;
+
+        for (const outside_image &img : images) {
+            low = std::min(low, img.base_);
+            high = std::max<std::uint64_t>(high, static_cast<std::uint64_t>(img.base_) + img.size_);
+        }
+
+        kernel::chunk *tail_chunk = kern_->get_by_name<kernel::chunk>(kernel::ROM_TAIL_CHUNK_NAME);
+
+        if (!tail_chunk || (low < tail_chunk->base(nullptr).ptr_address())
+            || (high > static_cast<std::uint64_t>(tail_chunk->base(nullptr).ptr_address()) + kernel::ROM_TAIL_MAX_SIZE)) {
+            LOG_ERROR(KERNEL, "No room to map the ROM images past the end of the ROM (0x{:X}-0x{:X})", low, high);
+            return;
+        }
+
+        const address chunk_addr = tail_chunk->base(nullptr).ptr_address();
+
+        if (!tail_chunk->adjust(static_cast<std::size_t>(high - chunk_addr))) {
+            LOG_ERROR(KERNEL, "Can't map the ROM images past the end of the ROM (0x{:X}-0x{:X})", low, high);
+            return;
+        }
+
+        std::uint8_t *host_base = reinterpret_cast<std::uint8_t *>(tail_chunk->host_base());
+
+        for (const outside_image &img : images) {
+            symfile f = io_->open_file(img.path_, READ_MODE | BIN_MODE | additional_mode_);
+            if (!f) {
+                continue;
+            }
+
+            const std::size_t offset = img.base_ - chunk_addr;
+            const std::uint64_t got = f->read_file(host_base + offset, 1, static_cast<std::size_t>(img.size_));
+
+            if (got != img.size_) {
+                LOG_WARN(KERNEL, "Short read staging {}", common::ucs2_to_utf8(img.path_));
+            }
+        }
+
+        // Data the dump lacks around those images (import slots, the end of their reference tables), if provided.
+        // An image that no record touches keeps empty import slots, so it can not run: see is_unrepaired_tail_image.
+        std::vector<bool> repaired(images.size(), false);
+        const guest_path patch_path = guest_path(std::u16string(1, drive_to_char16(rom_drv_)) + u":\\System\\tail_patch.bin");
+
+        if (symfile pf = io_->open_file(patch_path, READ_MODE | BIN_MODE | additional_mode_)) {
+            std::uint32_t record[2];
+            std::size_t patched = 0;
+
+            while (pf->read_file(record, 1, sizeof(record)) == sizeof(record)) {
+                const address addr = record[0];
+
+                if ((addr < chunk_addr) || (static_cast<std::uint64_t>(addr) + record[1] > static_cast<std::uint64_t>(chunk_addr) + (high - chunk_addr))) {
+                    pf->seek(record[1], file_seek_mode::crr);
+                    continue;
+                }
+
+                pf->read_file(host_base + (addr - chunk_addr), 1, record[1]);
+                patched++;
+
+                for (std::size_t i = 0; i < images.size(); i++) {
+                    // The import slots end right before the image, so a record may end at its start.
+                    if ((static_cast<std::uint64_t>(addr) + record[1] >= images[i].base_) && (addr < images[i].base_ + images[i].size_)) {
+                        repaired[i] = true;
+                    }
+                }
+            }
+
+            LOG_INFO(KERNEL, "Applied {} patch records to the ROM images past the end of the ROM", patched);
+        } else {
+            LOG_INFO(KERNEL, "No patch file {} for the ROM images past the end of the ROM", common::ucs2_to_utf8(patch_path));
+        }
+
+        for (std::size_t i = 0; i < images.size(); i++) {
+            if (!repaired[i]) {
+                unrepaired_tail_images_.push_back({ images[i].base_, static_cast<address>(images[i].base_ + images[i].size_) });
+                LOG_DEBUG(KERNEL, "{} has no repair data in the patch file, it will not be loaded", common::ucs2_to_utf8(images[i].path_));
+            }
+        }
+
+        LOG_INFO(KERNEL, "Mapped {} ROM images past the end of the ROM (0x{:X}-0x{:X}), {} without repair data that will not load", images.size(), low, high,
+            unrepaired_tail_images_.size());
+    }
+
     codeseg_ptr lib_manager::load_as_romimg(loader::romimg &romimg, const guest_path &path, const bool only_shell) {
         if (auto seg = kern_->pull_codeseg_by_ep(romimg.header.entry_point)) {
             return seg;
@@ -1002,6 +1171,11 @@ namespace eka2l1::hle {
                         // A mentioned by Morgan tell an dll ref entry is made up of entry point and
                         // another address to that entry point's DLL ref table. Each is 4 bytes
                         entry_point = ref_table->rom_img_headers_ref[i * 2];
+
+                        // A ROM image copied out of a ROM can end before its DLL reference table does.
+                        if (entry_point == 0) {
+                            continue;
+                        }
                     } else {
                         ref_header = eka2l1::ptr<loader::rom_image_header>(ref_table->rom_img_headers_ref[i])
                                          .get(mem_);
@@ -1305,7 +1479,25 @@ namespace eka2l1::hle {
             eka2l1::ro_file_stream image_data_stream(f.get());
 
             const bool is_e32 = loader::is_e32img(reinterpret_cast<common::ro_stream *>(&image_data_stream));
-            const bool is_rom = !is_e32 && (f->is_in_rom() || (kern_->get_epoc_version() == epocver::epoc91));
+            bool is_rom = !is_e32 && (f->is_in_rom() || (kern_->get_epoc_version() == epocver::epoc91));
+
+            if (!is_e32 && !is_rom && kern_->is_eka1()) {
+                const address code_address = peek_rom_image_code_address(reinterpret_cast<common::ro_stream *>(&image_data_stream), kern_->get_epoc_version());
+
+                if (code_address != 0) {
+                    // The ROM of the dump may not reach this image, but the Z: dump holds it.
+                    stage_images_outside_core();
+                    is_rom = (mem_->get_real_pointer(code_address) != nullptr);
+
+                    // Running one would use its empty import slots.
+                    for (const auto &range : unrepaired_tail_images_) {
+                        if ((code_address >= range.first) && (code_address < range.second)) {
+                            LOG_ERROR(KERNEL, "{} lies past the end of the ROM and can not be repaired, not loading it", common::ucs2_to_utf8(lib_path));
+                            return nullptr;
+                        }
+                    }
+                }
+            }
 
             if (is_rom) {
                 auto romimg = loader::parse_romimg(reinterpret_cast<common::ro_stream *>(&image_data_stream), mem_, kern_->get_epoc_version(), is_driver_lib);

@@ -1517,6 +1517,19 @@ namespace eka2l1 {
             return false;
         }
 
+        if (is_eka1()) {
+            // A ROM dump can stop short of the image, leaving the files past its end only in the Z: dump
+            // (see lib_manager::stage_images_outside_core). Keep that area free of the chunks placed after the ROM.
+            mem::control_base *control = mem_->get_control();
+            const std::uint32_t table_size = (1U << control->page_per_tab_shift_) << control->page_size_bits_;
+            const address tail_base = static_cast<address>((chunk_base + chunk_size + table_size - 1) & ~(table_size - 1));
+
+            if (!create<kernel::chunk>(mem_, nullptr, kernel::ROM_TAIL_CHUNK_NAME, 0, 0, kernel::ROM_TAIL_MAX_SIZE, prot_read_write_exec,
+                    kernel::chunk_type::normal, kernel::chunk_access::rom, kernel::chunk_attrib::none, 0x00, false, tail_base)) {
+                LOG_WARN(KERNEL, "Can't reserve the area past the end of the ROM");
+            }
+        }
+
         return true;
     }
 

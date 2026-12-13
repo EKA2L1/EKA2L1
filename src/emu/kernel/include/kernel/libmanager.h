@@ -143,6 +143,9 @@ namespace eka2l1 {
 
             kernel::chunk *bootstrap_chunk_;
             bool log_svc{ false };
+            bool tail_images_staged_{ false };
+            // [low, high) of the staged ROM images that no patch record repairs, see stage_images_outside_core.
+            std::vector<std::pair<address, address>> unrepaired_tail_images_;
 
             std::vector<patch_info> patches_;
             std::vector<patch_pending_entry> patch_pendings_;
@@ -209,6 +212,7 @@ namespace eka2l1 {
             codeseg_ptr load_as_e32img(loader::e32img &img, const guest_path &path = {});
             codeseg_ptr load_as_romimg(loader::romimg &img, const guest_path &path = {}, const bool only_shell = false);
             bool stage_rom_image_outside_core(common::ro_stream *stream, address code_address);
+            void stage_images_outside_core();
 
             void load_patch_libraries(const host_path &patch_folder);
             bool try_apply_patch(codeseg_ptr original);

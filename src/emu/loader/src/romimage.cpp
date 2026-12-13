@@ -75,7 +75,7 @@ namespace eka2l1::loader {
             return std::nullopt;
         }
 
-        // ROFS images may need their export table read from the dumped file.
+        // Images that are not mapped (ROFS, or past the end of the ROM) may need their export table read from the dumped file.
         const std::uint32_t image_base = img.header.code_address - rom_image_header_file_size(os_ver);
 
         ptr<uint32_t> export_off(img.header.export_dir_address);
@@ -84,7 +84,7 @@ namespace eka2l1::loader {
             std::uint32_t *export_ptr = export_off.get(mem);
             std::uint32_t export_entry = 0;
 
-            if (export_ptr || (os_ver != epocver::epoc91)) {
+            if (export_ptr) {
                 export_entry = *export_ptr;
             } else {
                 const std::uint32_t file_offset = export_off.ptr_address() - image_base;

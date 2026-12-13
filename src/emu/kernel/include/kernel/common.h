@@ -181,4 +181,8 @@ namespace eka2l1::kernel {
     static constexpr std::uint32_t INVALID_HANDLE = 0xFFFFFFFF;
     static const char16_t *KERN_EXEC_CAT = u"KERN-EXEC";
     static const char16_t *BRIDAGED_EXECUTABLE_NAME = u"native://EKA2L1_HostLaunch.exe";
+
+    // The area right after the ROM of an EKA1 device, where files missing from a short ROM dump get mapped.
+    static constexpr const char *ROM_TAIL_CHUNK_NAME = "ROM image tail";
+    static constexpr std::size_t ROM_TAIL_MAX_SIZE = 0x600000;
 }
