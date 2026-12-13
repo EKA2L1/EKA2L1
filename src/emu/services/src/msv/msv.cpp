@@ -907,8 +907,8 @@ namespace eka2l1 {
                 epoc::absorb_des_string(filename, seri, true);
             }
 
-            // EKA1's packed record grew these three 32-bit fields in Symbian 8.0.
-            if (kern->is_eka1() && (kern->get_epoc_version() >= epocver::epoc80)) {
+            // EKA1's packed record has these three 32-bit fields from Symbian 7.0s: that msgs.dll reads fixed-size records too.
+            if (kern->is_eka1() && (kern->get_epoc_version() >= epocver::epoc7)) {
                 std::uint32_t cap_send_32 = group->cap_send_;
                 std::uint32_t cap_body_32 = group->cap_body_;
                 std::uint32_t cap_avail_32 = group->cap_avail_;
