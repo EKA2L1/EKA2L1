@@ -838,6 +838,60 @@ namespace eka2l1 {
         ctx->complete(epoc::error_none);
     }
 
+    void epoc::msv::write_mtm_record(common::chunkyseri &seri, epocver ver, mtm_group &group, mtm_component &comp) {
+        const bool eka1 = ver < epocver::eka2;
+        seri.absorb(group.mtm_uid_);
+        seri.absorb(group.tech_type_uid_);
+
+        if (eka1) {
+            std::uint32_t length = static_cast<std::uint32_t>(comp.name_.length()) | (epoc::buf << 28);
+            std::uint32_t max_length = 50;
+
+            seri.absorb(length);
+            seri.absorb(max_length);
+
+            seri.absorb_impl(reinterpret_cast<std::uint8_t *>(comp.name_.data()), comp.name_.length() * sizeof(char16_t));
+
+            // The packed name occupies a full TBuf<50>.
+            std::uint32_t total_bytes_reserved = 100;
+            seri.absorb_impl(nullptr, total_bytes_reserved - comp.name_.length() * sizeof(char16_t));
+        } else {
+            epoc::absorb_des_string(comp.name_, seri, true);
+
+            seri.absorb(group.cap_send_);
+            seri.absorb(group.cap_body_);
+            seri.absorb(group.cap_avail_);
+        }
+
+        std::uint32_t dll_uid = 0x10000079;
+        seri.absorb(dll_uid);
+        seri.absorb(comp.comp_uid_);
+        seri.absorb(comp.specific_uid_);
+
+        std::uint32_t entry_point = comp.entry_point_;
+        seri.absorb(entry_point);
+
+        std::uint32_t version = (comp.build_) | ((comp.major_ & 0xFF) << 16) | ((comp.minor_ & 0xFF) << 8);
+        seri.absorb(version);
+
+        // Legacy does not contain filename
+        if (!eka1 && (comp.specific_uid_ == epoc::msv::MTM_DEFAULT_SPECIFIC_UID)) {
+            auto filename = comp.filename_.utf16();
+            epoc::absorb_des_string(filename, seri, true);
+        }
+
+        // UIQ 2.x and S60 2nd Edition both read three trailing words per record.
+        if (eka1 && (ver >= epocver::epoc70)) {
+            std::uint32_t cap_send_32 = group.cap_send_;
+            std::uint32_t cap_body_32 = group.cap_body_;
+            std::uint32_t cap_avail_32 = group.cap_avail_;
+
+            seri.absorb(cap_send_32);
+            seri.absorb(cap_body_32);
+            seri.absorb(cap_avail_32);
+        }
+    }
+
     void msv_client_session::fill_registered_mtm_dll_array(service::ipc_context *ctx) {
         std::optional<std::uint32_t> mtm_uid = ctx->get_argument_value<std::uint32_t>(0);
 
@@ -863,60 +917,7 @@ namespace eka2l1 {
             (*element_count)++;
             epoc::msv::mtm_group *group = server<msv_server>()->reg_.get_group(comp->group_idx_);
 
-            seri.absorb(group->mtm_uid_);
-            seri.absorb(group->tech_type_uid_);
-
-            // WARN (pent0): Currently force it to eat all stuffs as UTF8
-            // std::string name_utf8 = common::ucs2_to_utf8(comp->name_);
-            if (kern->is_eka1()) {
-                std::uint32_t length = static_cast<std::uint32_t>(comp->name_.length()) | (epoc::buf << 28);
-                std::uint32_t max_length = 50;
-
-                seri.absorb(length);
-                seri.absorb(max_length);
-
-                seri.absorb_impl(reinterpret_cast<std::uint8_t *>(comp->name_.data()), comp->name_.length() * sizeof(char16_t));
-
-                // This was supposed to be a TBuf<50>
-                std::uint32_t total_bytes_reserved = 100;
-                seri.absorb_impl(nullptr, total_bytes_reserved - comp->name_.length() * sizeof(char16_t));
-            } else {
-                epoc::absorb_des_string(comp->name_, seri, true);
-
-                seri.absorb(group->cap_send_);
-                seri.absorb(group->cap_body_);
-                seri.absorb(group->cap_avail_);
-            }
-
-            std::uint32_t dll_uid = 0x10000079; ///< Dynamic DLL UID
-            seri.absorb(dll_uid);
-            seri.absorb(comp->comp_uid_);
-            seri.absorb(comp->specific_uid_);
-
-            std::uint32_t entry_point = comp->entry_point_;
-            seri.absorb(entry_point);
-
-            // Absorb versions
-            std::uint32_t version = (comp->build_) | ((comp->major_ & 0xFF) << 16) | ((comp->minor_ & 0xFF) << 8);
-            seri.absorb(version);
-
-            // Legacy does not contain filename
-            if (!kern->is_eka1() && (comp->specific_uid_ == epoc::msv::MTM_DEFAULT_SPECIFIC_UID)) {
-                //std::string filename_utf8 = common::ucs2_to_utf8(comp->filename_);
-                auto filename = comp->filename_.utf16();
-                epoc::absorb_des_string(filename, seri, true);
-            }
-
-            // EKA1's packed record grew these three 32-bit fields in Symbian 8.0.
-            if (kern->is_eka1() && (kern->get_epoc_version() >= epocver::epoc80)) {
-                std::uint32_t cap_send_32 = group->cap_send_;
-                std::uint32_t cap_body_32 = group->cap_body_;
-                std::uint32_t cap_avail_32 = group->cap_avail_;
-
-                seri.absorb(cap_send_32);
-                seri.absorb(cap_body_32);
-                seri.absorb(cap_avail_32);
-            }
+            epoc::msv::write_mtm_record(seri, kern->get_epoc_version(), *group, *comp);
         }
 
         ctx->set_descriptor_argument_length(1, static_cast<std::uint32_t>(seri.size()) + 4);
