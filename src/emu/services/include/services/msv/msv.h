@@ -41,6 +41,10 @@ namespace eka2l1 {
     class fs_server;
     struct fs_server_client;
 
+    namespace epoc::msv {
+        void write_mtm_record(common::chunkyseri &seri, epocver ver, mtm_group &group, mtm_component &comp);
+    }
+
     enum msv_opcode {
         msv_get_entry = 0x0,
         msv_get_children = 0x1,
