@@ -164,6 +164,7 @@ namespace eka2l1::epoc {
             execute_v80_add_logical_device = 0x05,
             execute_v80_free_logical_device = 0x06,
             execute_v80_add_physical_device = 0x08,
+            execute_v80_free_physical_device = 0x09,
             execute_v80_create_logical_channel = 0x0A,
             execute_v80_open_find_handle = 0x0E,
             execute_v80_duplicate_handle = 0x0F,
