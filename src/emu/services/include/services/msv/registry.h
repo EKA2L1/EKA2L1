@@ -19,7 +19,9 @@
 
 #pragma once
 
+#include <common/chunkyseri.h>
 #include <common/path_types.h>
+#include <common/types.h>
 #include <common/uid.h>
 #include <utils/consts.h>
 
@@ -60,6 +62,8 @@ namespace eka2l1::epoc::msv {
 
         std::uint32_t ref_count_;
     };
+
+    void write_mtm_record(common::chunkyseri &seri, epocver ver, mtm_group &group, mtm_component &comp);
 
     class mtm_registry {
         std::vector<mtm_group> groups_;

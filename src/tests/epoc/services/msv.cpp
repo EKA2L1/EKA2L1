@@ -4,7 +4,7 @@
  */
 
 #include <catch2/catch.hpp>
-#include <services/msv/msv.h>
+#include <services/msv/registry.h>
 
 #include <array>
 
