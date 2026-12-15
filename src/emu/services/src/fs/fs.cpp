@@ -788,7 +788,8 @@ namespace eka2l1 {
         }
 
         char16_t bad_character = 0;
-        if (ctx->msg->args.args[3]) {
+        // Neither EKA1 RFs::IsValidName overload initialises slot 3.
+        if (!ctx->sys->get_kernel_system()->is_eka1() && ctx->msg->args.args[3]) {
             auto params = ctx->get_argument_data_from_descriptor<file_name_validation_params>(3);
             if (!params) {
                 ctx->complete(epoc::error_argument);
