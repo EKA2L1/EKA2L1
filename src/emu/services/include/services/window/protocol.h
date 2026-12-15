@@ -45,8 +45,9 @@ namespace eka2l1::epoc {
 
         std::uint16_t window_opcode(std::uint16_t opcode) const {
             if (versioned_opcodes()) {
-                // OS 7.0s has the new session table but predates RWindowBase::AbsPosition.
-                if ((legacy_opcodes() || os_ == epocver::epoc7) && opcode >= EWsWinOpAbsPosition) {
+                // OS 7.0s has the new session table but predates RWindowBase::AbsPosition. The OS 8.0 (S60v2)
+                // Nokia 3230 ROM reports the same WS32 1.0.151 client and uses the same window table.
+                if ((legacy_opcodes() || os_ == epocver::epoc7 || os_ == epocver::epoc80) && opcode >= EWsWinOpAbsPosition) {
                     ++opcode;
                 }
                 if (client_.build <= WS_NEWARCH_VER && os_ <= epocver::epoc94
