@@ -73,6 +73,8 @@ namespace eka2l1 {
         std::uint16_t number_;
         fbsbitmap *bmp_;
         address bmp_rom_addr_;
+
+        bool attach_bitmap(fbsbitmap *bitmap);
     };
 
     enum apa_legacy_level {
@@ -119,6 +121,7 @@ namespace eka2l1 {
          */
         void get_launch_parameter(guest_path &native_executable_path, epoc::apa::command_line &args);
 
+        void release_icons();
         bool supports_screen_mode(const int mode_num);
     };
 
@@ -366,6 +369,7 @@ namespace eka2l1 {
          * \param rsc_path Path of the registeration file the entry was read from.
          */
         bool delete_registry(const guest_path &rsc_path);
+        void clear_registrations();
 
         /**
          * @brief       Get the legacy level of the server.

@@ -19,6 +19,7 @@
 
 #include <loader/rsc.h>
 #include <services/applist/applist.h>
+#include <services/fbs/fbs.h>
 #include <vfs/vfs.h>
 
 #include <common/algorithm.h>
@@ -154,4 +155,28 @@ TEST_CASE("system_app_classification_uses_rom_drive", "applist_registeration") {
     CHECK_FALSE(make_reg(drive_c, 0x10200001).is_system_app());
     CHECK_FALSE(make_reg(drive_d, 0x20004380).is_system_app());
     CHECK_FALSE(make_reg(drive_e, 0x20004380).is_system_app());
+}
+
+TEST_CASE("AIF bitmaps survive closing guest duplicates until registration removal", "[applist]") {
+    service::normal_object_container objects;
+    epoc::object_table client;
+    apa_app_registry reg;
+    reg.app_icons.resize(2);
+
+    auto *image = objects.make_new<fbsbitmap>(nullptr, nullptr, false, false);
+    auto *mask = objects.make_new<fbsbitmap>(nullptr, nullptr, false, false);
+    const auto image_id = image->id;
+    const auto mask_id = mask->id;
+    REQUIRE(reg.app_icons[0].attach_bitmap(image));
+    REQUIRE(reg.app_icons[1].attach_bitmap(mask));
+
+    REQUIRE(client.remove(client.add(image)));
+    REQUIRE(objects.get<fbsbitmap>(image_id) == image);
+    const auto mask_handle = client.add(mask);
+
+    reg.release_icons();
+    REQUIRE(objects.get<fbsbitmap>(image_id) == nullptr);
+    REQUIRE(objects.get<fbsbitmap>(mask_id) == mask);
+    REQUIRE(client.remove(mask_handle));
+    REQUIRE(objects.get<fbsbitmap>(mask_id) == nullptr);
 }

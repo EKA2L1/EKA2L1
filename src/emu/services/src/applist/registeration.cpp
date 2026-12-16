@@ -655,6 +655,27 @@ namespace eka2l1 {
         return false;
     }
 
+    bool apa_app_icon::attach_bitmap(fbsbitmap *bitmap) {
+        if (!bitmap) {
+            return false;
+        }
+
+        // Guest CFbsBitmap::Duplicate handles can all close while the AIF is still registered.
+        bitmap->ref();
+        bmp_ = bitmap;
+        bmp_rom_addr_ = 0;
+        return true;
+    }
+
+    void apa_app_registry::release_icons() {
+        for (const auto &icon : app_icons) {
+            if (icon.bmp_) {
+                icon.bmp_->deref();
+            }
+        }
+        app_icons.clear();
+    }
+
     bool read_icon_data_aif(common::ro_stream *stream, fbs_server *serv, std::vector<apa_app_icon> &icon_list, const address rom_addr) {
         // Seek to header pos, over the UIDs
         epoc::uid_type uids;
@@ -754,8 +775,6 @@ namespace eka2l1 {
                             return false;
                         }
 
-                        icon_list[index].bmp_rom_addr_ = 0;
-
                         fbs_bitmap_data_info info;
                         info.size_ = bmp_header.size_pixels;
                         info.dpm_ = epoc::get_display_mode_from_bpp(bmp_header.bit_per_pixels, bmp_header.color);
@@ -772,8 +791,7 @@ namespace eka2l1 {
                         info.data_ = data_to_read.data();
 
                         // Auto support dirty. TODO not hardcode
-                        icon_list[index].bmp_ = serv->create_bitmap(info, true, false, false);
-                        return true;
+                        return icon_list[index].attach_bitmap(serv->create_bitmap(info, true, false, false));
                     };
 
                     if (!read_and_create_bitmap(i * 2)) {
@@ -826,8 +844,9 @@ namespace eka2l1 {
                 info.size_.x = icon_list_file.sbm_headers[i].size_pixels.x;
                 info.size_.y = icon_list_file.sbm_headers[i].size_pixels.y;
 
-                icon_list[i].bmp_ = serv->create_bitmap(info, true, false, false);
-                icon_list[i].bmp_rom_addr_ = 0;
+                if (!icon_list[i].attach_bitmap(serv->create_bitmap(info, true, false, false))) {
+                    return false;
+                }
                 icon_list[i].number_ = i / 2;
             }
         }
