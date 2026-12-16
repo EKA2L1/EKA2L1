@@ -31,6 +31,7 @@
 #include <vfs/vfs.h>
 
 #include <functional>
+#include <memory>
 #include <mutex>
 #include <vector>
 
@@ -71,10 +72,8 @@ namespace eka2l1 {
 
     struct apa_app_icon {
         std::uint16_t number_;
-        fbsbitmap *bmp_;
-        address bmp_rom_addr_;
-
-        bool attach_bitmap(fbsbitmap *bitmap);
+        std::shared_ptr<fbsbitmap> bmp_;
+        address bmp_rom_addr_{ 0 };
     };
 
     enum apa_legacy_level {
@@ -121,7 +120,6 @@ namespace eka2l1 {
          */
         void get_launch_parameter(guest_path &native_executable_path, epoc::apa::command_line &args);
 
-        void release_icons();
         bool supports_screen_mode(const int mode_num);
     };
 

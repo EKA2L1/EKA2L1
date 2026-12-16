@@ -132,7 +132,6 @@ namespace eka2l1 {
                 return false;
             }
 
-            same_path->release_icons();
             regs.erase(same_path);
         }
 
@@ -146,7 +145,6 @@ namespace eka2l1 {
                     return false;
                 }
 
-                same_uid->release_icons();
                 regs.erase(same_uid);
             }
         }
@@ -189,7 +187,6 @@ namespace eka2l1 {
 
             if (existed != regs.end()) {
                 if (existed->last_rsc_modified != last_mof) {
-                    existed->release_icons();
                     regs.erase(existed);
                 } else {
                     return false;
@@ -238,7 +235,6 @@ namespace eka2l1 {
 
             if (!read_icon_data_aif(reinterpret_cast<common::ro_stream *>(&std_rsc_raw), fbsserv, reg.app_icons,
                                     romaddr)) {
-                reg.release_icons();
                 return false;
             }
         }
@@ -264,11 +260,7 @@ namespace eka2l1 {
         }
 
         const std::lock_guard<std::mutex> guard(list_access_mut_);
-        if (!commit_registry(regs, std::move(reg))) {
-            reg.release_icons();
-            return false;
-        }
-        return true;
+        return commit_registry(regs, std::move(reg));
     }
 
     bool applist_server::load_registry(eka2l1::io_system *io, const guest_path &path, drive_number land_drive,
@@ -294,7 +286,6 @@ namespace eka2l1 {
 
             if (find_result != regs.end()) {
                 if (find_result->last_rsc_modified != last_modified) {
-                    find_result->release_icons();
                     regs.erase(find_result);
                 } else {
                     return false;
@@ -401,9 +392,6 @@ namespace eka2l1 {
 
     void applist_server::clear_registrations() {
         const std::lock_guard<std::mutex> guard(list_access_mut_);
-        for (auto &reg : regs) {
-            reg.release_icons();
-        }
         regs.clear();
     }
 
@@ -418,7 +406,6 @@ namespace eka2l1 {
             return false;
         }
 
-        result->release_icons();
         regs.erase(result);
         return true;
     }
@@ -430,12 +417,8 @@ namespace eka2l1 {
     }
 
     void applist_server::remove_registries_on_drive(const drive_number drv) {
-        common::erase_elements(regs, [drv](apa_app_registry &reg) {
-            if (reg.land_drive == drv) {
-                reg.release_icons();
-                return true;
-            }
-            return false;
+        common::erase_elements(regs, [drv](const apa_app_registry &reg) {
+            return reg.land_drive == drv;
         });
     }
 
@@ -551,12 +534,8 @@ namespace eka2l1 {
         // Delete entries that no longer exist...
         std::size_t prev = regs.size();
 
-        common::erase_elements(regs, [io](apa_app_registry &reg) {
-            if (!io->exist(eka2l1::guest_path{reg.rsc_path})) {
-                reg.release_icons();
-                return true;
-            }
-            return false;
+        common::erase_elements(regs, [io](const apa_app_registry &reg) {
+            return !io->exist(eka2l1::guest_path{reg.rsc_path});
         });
 
         if (prev != regs.size()) {

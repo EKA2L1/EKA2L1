@@ -17,6 +17,7 @@
  * along with this program. If not, see <http://www.gnu.org/licenses/>.
  */
 
+#include <kernel/state_archive.h>
 #include <loader/rsc.h>
 #include <services/applist/applist.h>
 #include <services/fbs/fbs.h>
@@ -167,16 +168,40 @@ TEST_CASE("AIF bitmaps survive closing guest duplicates until registration remov
     auto *mask = objects.make_new<fbsbitmap>(nullptr, nullptr, false, false);
     const auto image_id = image->id;
     const auto mask_id = mask->id;
-    REQUIRE(reg.app_icons[0].attach_bitmap(image));
-    REQUIRE(reg.app_icons[1].attach_bitmap(mask));
+    reg.app_icons[0].bmp_ = image->retain();
+    reg.app_icons[1].bmp_ = mask->retain();
 
     REQUIRE(client.remove(client.add(image)));
     REQUIRE(objects.get<fbsbitmap>(image_id) == image);
     const auto mask_handle = client.add(mask);
 
-    reg.release_icons();
+    reg.app_icons.clear();
     REQUIRE(objects.get<fbsbitmap>(image_id) == nullptr);
     REQUIRE(objects.get<fbsbitmap>(mask_id) == mask);
     REQUIRE(client.remove(mask_handle));
     REQUIRE(objects.get<fbsbitmap>(mask_id) == nullptr);
+}
+
+TEST_CASE("AIF icons share one FBS reference across snapshot copies", "[applist][snapshot]") {
+    service::normal_object_container objects;
+    kernel::state_archive archive;
+    apa_app_registry reg;
+    auto *image = objects.make_new<fbsbitmap>(nullptr, nullptr, false, false);
+    const auto id = image->id;
+    reg.app_icons.push_back({ 0, image->retain() });
+
+    objects.snapshot_state(archive);
+    archive(reg);
+    REQUIRE(image->count == 1);
+
+    reg.app_icons.clear();
+    auto *replacement = objects.make_new<fbsbitmap>(nullptr, nullptr, false, false);
+    reg.app_icons.push_back({ 0, replacement->retain() });
+
+    archive.start_loading();
+    objects.snapshot_state(archive);
+    archive(reg);
+    REQUIRE(objects.get<fbsbitmap>(id) == image);
+    REQUIRE(reg.app_icons.front().bmp_.get() == image);
+    REQUIRE(image->count == 1);
 }

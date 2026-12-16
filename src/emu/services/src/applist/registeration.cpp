@@ -655,25 +655,9 @@ namespace eka2l1 {
         return false;
     }
 
-    bool apa_app_icon::attach_bitmap(fbsbitmap *bitmap) {
-        if (!bitmap) {
-            return false;
-        }
-
-        // Guest CFbsBitmap::Duplicate handles can all close while the AIF is still registered.
-        bitmap->ref();
-        bmp_ = bitmap;
-        bmp_rom_addr_ = 0;
-        return true;
-    }
-
-    void apa_app_registry::release_icons() {
-        for (const auto &icon : app_icons) {
-            if (icon.bmp_) {
-                icon.bmp_->deref();
-            }
-        }
-        app_icons.clear();
+    static std::shared_ptr<fbsbitmap> create_icon_bitmap(fbs_server *serv, fbs_bitmap_data_info &info) {
+        auto *bitmap = serv->create_bitmap(info, true, false, false);
+        return bitmap ? bitmap->retain() : nullptr;
     }
 
     bool read_icon_data_aif(common::ro_stream *stream, fbs_server *serv, std::vector<apa_app_icon> &icon_list, const address rom_addr) {
@@ -791,7 +775,8 @@ namespace eka2l1 {
                         info.data_ = data_to_read.data();
 
                         // Auto support dirty. TODO not hardcode
-                        return icon_list[index].attach_bitmap(serv->create_bitmap(info, true, false, false));
+                        icon_list[index].bmp_ = create_icon_bitmap(serv, info);
+                        return icon_list[index].bmp_ != nullptr;
                     };
 
                     if (!read_and_create_bitmap(i * 2)) {
@@ -844,7 +829,8 @@ namespace eka2l1 {
                 info.size_.x = icon_list_file.sbm_headers[i].size_pixels.x;
                 info.size_.y = icon_list_file.sbm_headers[i].size_pixels.y;
 
-                if (!icon_list[i].attach_bitmap(serv->create_bitmap(info, true, false, false))) {
+                icon_list[i].bmp_ = create_icon_bitmap(serv, info);
+                if (!icon_list[i].bmp_) {
                     return false;
                 }
                 icon_list[i].number_ = i / 2;

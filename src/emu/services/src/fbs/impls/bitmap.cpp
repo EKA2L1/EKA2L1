@@ -470,6 +470,20 @@ namespace eka2l1 {
         ar(bitmap_, serv_, shared_, clean_bitmap, support_dirty_bitmap, compress_done_nof, reserved_height_each_side_);
     }
 
+    std::shared_ptr<fbsbitmap> fbsbitmap::retain() {
+        // FBS can destroy its objects before other services release their handles.
+        if (!lifetime_) {
+            lifetime_ = std::make_shared<char>();
+        }
+
+        ref();
+        return std::shared_ptr<fbsbitmap>(this, [alive = std::weak_ptr<void>(lifetime_)](fbsbitmap *bitmap) {
+            if (!alive.expired()) {
+                bitmap->deref();
+            }
+        });
+    }
+
     fbsbitmap *fbsbitmap::final_clean() {
         fbsbitmap *start = this;
         while (start->clean_bitmap) {
