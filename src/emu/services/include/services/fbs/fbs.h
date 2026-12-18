@@ -279,6 +279,10 @@ namespace eka2l1 {
     };
 
     struct fbsbitmap : public fbsobj {
+    private:
+        std::shared_ptr<void> lifetime_;
+
+    public:
         epoc::bitwise_bitmap *bitmap_;
         fbs_server *serv_;
         bool shared_{ false };
@@ -305,6 +309,7 @@ namespace eka2l1 {
         void on_retire() override;
         void on_discard() override;
 
+        std::shared_ptr<fbsbitmap> retain();
         fbsbitmap *final_clean();
 
         std::uint8_t *original_pointer(fbs_server *serv) {

@@ -390,6 +390,11 @@ namespace eka2l1 {
         return commit_registry(regs, std::move(reg));
     }
 
+    void applist_server::clear_registrations() {
+        const std::lock_guard<std::mutex> guard(list_access_mut_);
+        regs.clear();
+    }
+
     bool applist_server::delete_registry(const guest_path &rsc_path) {
         const std::lock_guard<std::mutex> guard(list_access_mut_);
 

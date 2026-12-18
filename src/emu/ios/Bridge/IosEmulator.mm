@@ -3324,7 +3324,8 @@ static constexpr std::uint8_t k_unlimited_refresh_rate = 240;
     // showing the old-language names. Drop the cached registrations so the next
     // rescanApps re-reads every caption with the new current language.
     if (auto *alserv = eka2l1::ios::get_applist_server(kern)) {
-        alserv->get_registerations().clear();
+        std::lock_guard<std::mutex> icon_lock(_state->icon_mutex);
+        alserv->clear_registrations();
     }
 }
 
@@ -3351,12 +3352,12 @@ static constexpr std::uint8_t k_unlimited_refresh_rate = 240;
     if (!_state || !_state->symsys || sizePx == 0) {
         return nil;
     }
-    std::lock_guard<std::mutex> icon_lock(_state->icon_mutex);
     // Decoding walks the applist / fbs servers of the booted system. The
     // frontend runs it off a background queue, so block on the session lock
     // (never main: a boot holding it dispatch_syncs onto the main queue) to
     // keep a reboot from freeing symsys under the decode.
     std::lock_guard<std::recursive_mutex> session_lock(_state->session_mutex);
+    std::lock_guard<std::mutex> icon_lock(_state->icon_mutex);
     if (!_state->symsys) {
         return nil;
     }

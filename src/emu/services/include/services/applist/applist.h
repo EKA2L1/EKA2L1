@@ -31,6 +31,7 @@
 #include <vfs/vfs.h>
 
 #include <functional>
+#include <memory>
 #include <mutex>
 #include <vector>
 
@@ -71,8 +72,8 @@ namespace eka2l1 {
 
     struct apa_app_icon {
         std::uint16_t number_;
-        fbsbitmap *bmp_;
-        address bmp_rom_addr_;
+        std::shared_ptr<fbsbitmap> bmp_;
+        address bmp_rom_addr_{ 0 };
     };
 
     enum apa_legacy_level {
@@ -366,6 +367,7 @@ namespace eka2l1 {
          * \param rsc_path Path of the registeration file the entry was read from.
          */
         bool delete_registry(const guest_path &rsc_path);
+        void clear_registrations();
 
         /**
          * @brief       Get the legacy level of the server.
