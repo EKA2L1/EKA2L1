@@ -166,6 +166,7 @@ namespace eka2l1 {
 
         std::atomic<bool> exit = false;
         std::atomic<bool> paused = false;
+        std::atomic<double> speed_{ 1.0 };
 
         // The frontend's request, which device access and resets must preserve
         std::atomic<bool> pause_requested = false;
@@ -597,6 +598,11 @@ namespace eka2l1 {
             state_capacity_ = std::max<std::size_t>(capacity, 1);
         }
 
+        void set_speed(const double speed);
+        double get_speed() const {
+            return speed_;
+        }
+
         memory_system *get_memory_system() {
             return mem_.get();
         }
@@ -688,6 +694,7 @@ namespace eka2l1 {
         // Initialize all the system that doesn't depend on others first
         timing_ = std::make_unique<ntimer>(DEFAULT_CPU_HZ);
         timing_->set_realtime_level(get_realtime_level_from_string(conf_->rtos_level.c_str()));
+        timing_->set_speed(speed_);
 
         file_system_inst physical_fs = create_physical_filesystem(epocver::epoc94, "");
         physical_fs_id_ = io_->add_filesystem(physical_fs);
@@ -755,6 +762,26 @@ namespace eka2l1 {
 
     void system_impl::set_audio_driver(drivers::audio_driver *aud_driver) {
         adriver = aud_driver;
+
+        if (adriver) {
+            adriver->playback_speed(speed_);
+        }
+    }
+
+    void system_impl::set_speed(const double speed) {
+        if (speed <= 0.0) {
+            return;
+        }
+
+        speed_ = speed;
+
+        if (timing_) {
+            timing_->set_speed(speed);
+        }
+
+        if (adriver) {
+            adriver->playback_speed(speed);
+        }
     }
 
     void system_impl::set_sensor_driver(drivers::sensor_driver *sensor_driver) {
@@ -1976,6 +2003,14 @@ namespace eka2l1 {
 
     void system::set_state_capacity(const std::size_t capacity) {
         impl->set_state_capacity(capacity);
+    }
+
+    void system::set_speed(const double speed) {
+        impl->set_speed(speed);
+    }
+
+    double system::get_speed() const {
+        return impl->get_speed();
     }
 
     memory_system *system::get_memory_system() {
