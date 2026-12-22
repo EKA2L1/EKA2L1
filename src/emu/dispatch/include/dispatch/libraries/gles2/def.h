@@ -241,7 +241,6 @@ namespace eka2l1::dispatch {
         eka2l1::vec2 size_;
 
         std::vector<gles_framebuffer_object*> attached_fbs_;
-        float current_scale_;
 
     public:
         explicit gles_renderbuffer_object(egl_context_es_shared &ctx);
@@ -264,7 +263,6 @@ namespace eka2l1::dispatch {
             return GLES_OBJECT_RENDERBUFFER;
         }
 
-        void try_upscale();
         void snapshot_state(kernel::state_archive &ar) override;
     };
 
@@ -281,8 +279,6 @@ namespace eka2l1::dispatch {
         bool color_changed_;
         bool depth_changed_;
         bool stencil_changed_;
-
-        void try_upscale_attachment(gles_driver_object *obj);
 
     public:
         explicit gles_framebuffer_object(egl_context_es_shared &ctx);

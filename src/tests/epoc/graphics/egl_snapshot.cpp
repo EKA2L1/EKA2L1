@@ -618,6 +618,34 @@ TEST_CASE("Relinking without shaders releases the program once", "[gles2]") {
     CHECK(rig.context->linked_program_cleanup_.size() == 1);
 }
 
+TEST_CASE("An ES2 texture attachment keeps its pixels at non-unit display scale", "[egl][gles2][fbo_scale]") {
+    es2_rig rig;
+    epoc::config::screen screen_config{};
+    screen_config.modes = {
+        { 0, 1, { 16, 8 }, 0, "", epoc::display_mode::color16mu, epoc::display_mode::color16mu }
+    };
+    epoc::screen screen(0, screen_config);
+    screen.display_scale_factor = 2.0f;
+    egl_surface surface(nullptr, &screen, vec2{ 16, 8 }, 0, egl_config(0));
+    rig.context->draw_surface_ = &surface;
+    rig.context->read_surface_ = &surface;
+    auto *color = rig.add_texture("color");
+    color->set_size({ 16, 8 });
+    color->set_internal_format(GL_RGBA_EMU);
+    auto *fb = rig.add(std::make_unique<gles_framebuffer_object>(*rig.context));
+    fb->set_attachment(color, GL_COLOR_ATTACHMENT0_EMU, 0);
+    CHECK(fb->ready_for_draw(rig.controller, &rig.driver) == 0);
+    surface.current_scale_ = 2.0f;
+    CHECK(rig.context->draw_target_scale() == 2.0f);
+    rig.context->binded_framebuffer_ = 1;
+    CHECK(rig.context->draw_target_scale() == 1.0f);
+    rig.context->binded_framebuffer_ = 0;
+    screen.display_scale_factor = 3.0f;
+    CHECK(fb->ready_for_draw(rig.controller, &rig.driver) == 0);
+    rig.context->draw_surface_ = nullptr;
+    rig.context->read_surface_ = nullptr;
+}
+
 TEST_CASE("A pooled framebuffer has one owner", "[gles2]") {
     es2_rig rig;
     epoc::config::screen screen_config{};

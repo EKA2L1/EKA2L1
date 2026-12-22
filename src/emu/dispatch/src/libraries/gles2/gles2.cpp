@@ -601,7 +601,7 @@ APPLY_PENDING_ROUTES:
     }
 
     void gles_renderbuffer_object::snapshot_state(kernel::state_archive &ar) {
-        ar(format_, size_, current_scale_);
+        ar(format_, size_);
     }
 
     void gles_framebuffer_object::drop_links() {
@@ -658,8 +658,7 @@ APPLY_PENDING_ROUTES:
     
     gles_renderbuffer_object::gles_renderbuffer_object(egl_context_es_shared &ctx)
         : gles_driver_object(ctx)
-        , format_(0)
-        , current_scale_(0.0f) {
+        , format_(0) {
     }
 
     gles_renderbuffer_object::~gles_renderbuffer_object() {
@@ -730,14 +729,12 @@ APPLY_PENDING_ROUTES:
         egl_context_es2 &es2_ctx = static_cast<egl_context_es2&>(context());
         bool need_recreate = true;
 
-        current_scale_ = context().draw_surface_->backed_screen_->display_scale_factor;
-
         if (!driver_handle_) {
             if (!es2_ctx.renderbuffer_pool_.empty()) {
                 driver_handle_ = es2_ctx.renderbuffer_pool_.top();
                 es2_ctx.renderbuffer_pool_.pop();
             } else {
-                driver_handle_ = drivers::create_renderbuffer(drv, size * current_scale_, format_driver);
+                driver_handle_ = drivers::create_renderbuffer(drv, size, format_driver);
                 need_recreate = false;
 
                 if (!driver_handle_) {
@@ -747,7 +744,7 @@ APPLY_PENDING_ROUTES:
         }
 
         if (need_recreate) {
-            context().cmd_builder_.recreate_renderbuffer(driver_handle_, size * current_scale_, format_driver);
+            context().cmd_builder_.recreate_renderbuffer(driver_handle_, size, format_driver);
         }
 
         return 0;
@@ -765,53 +762,6 @@ APPLY_PENDING_ROUTES:
         if (ite != attached_fbs_.end()) {
             attached_fbs_.erase(ite);
         }
-    }
-
-    void gles_renderbuffer_object::try_upscale() {
-        float scale = context().draw_surface_->backed_screen_->display_scale_factor;
-
-        if (!driver_handle_) {
-            current_scale_ = scale;
-            return;
-        }
-
-        if (current_scale_ == scale) {
-            return;
-        }
-
-        drivers::texture_format format_driver;
-        switch (format_) {
-        case GL_RGBA4_EMU:
-            format_driver = drivers::texture_format::rgba4;
-            break;
-
-        case GL_RGB5_A1_EMU:
-            format_driver = drivers::texture_format::rgb5_a1;
-            break;
-
-        case GL_RGB565_EMU:
-            format_driver = drivers::texture_format::rgb565;
-            break;
-
-        case GL_DEPTH_COMPONENT16_EMU:
-            format_driver = drivers::texture_format::depth16;
-            break;
-
-        case GL_STENCIL_INDEX8_EMU:
-            format_driver = drivers::texture_format::stencil8;
-            break;
-
-        case GL_DEPTH24_STENCIL8_OES:
-            format_driver = drivers::texture_format::depth24_stencil8;
-            break;
-
-        default:
-            LOG_ERROR(HLE_DISPATCHER, "Unrecognised renderbuffer format to recreate for upscaling!");
-            return;
-        }
-
-        current_scale_ = scale;
-        context().cmd_builder_.recreate_renderbuffer(driver_handle_, size_ * scale, format_driver);
     }
 
     gles_framebuffer_object::gles_framebuffer_object(egl_context_es_shared &ctx)
@@ -1102,20 +1052,6 @@ APPLY_PENDING_ROUTES:
         return GL_FRAMEBUFFER_COMPLETE_EMU;
     }
 
-    void gles_framebuffer_object::try_upscale_attachment(gles_driver_object *obj) {
-        if (!obj) {
-            return;
-        }
-
-        if (obj->object_type() == GLES_OBJECT_RENDERBUFFER) {
-            gles_renderbuffer_object *renderbuffer = reinterpret_cast<gles_renderbuffer_object*>(obj);
-            renderbuffer->try_upscale();
-        } else {
-            gles_driver_texture *texture = reinterpret_cast<gles_driver_texture*>(obj);
-            texture->try_upscale();
-        }
-    }
-
     std::uint32_t gles_framebuffer_object::ready_for_draw(egl_controller &controller, drivers::graphics_driver *drv) {
         std::uint32_t err = completed();
         
@@ -1125,13 +1061,6 @@ APPLY_PENDING_ROUTES:
 
         egl_context_es2 &es2_context = static_cast<egl_context_es2&>(context());
         bool need_manual_set = true;
-
-        try_upscale_attachment(attached_color_);
-        try_upscale_attachment(attached_depth_);
-
-        if (attached_stencil_ != attached_depth_) {
-            try_upscale_attachment(attached_stencil_);
-        }
 
         if (!driver_handle_) {
             if (!es2_context.framebuffer_pool_.empty()) {
@@ -1414,8 +1343,6 @@ APPLY_PENDING_ROUTES:
         if (framebuffer_need_reconfigure_) {
             if (!binded_framebuffer_) {
                 draw_surface_->scale_and_bind(this, drv);
-                // Rebinding resets the host viewport and may rescale the surface; re-emit guest viewport/scissor.
-                state_change_tracker_ |= STATE_CHANGED_VIEWPORT_RECT | STATE_CHANGED_SCISSOR_RECT;
             } else {
                 gles_framebuffer_object *fb_obj = get_binded_framebuffer_object_gles(this, controller);
                 if (!fb_obj) {
@@ -1429,6 +1356,8 @@ APPLY_PENDING_ROUTES:
                 }
             }
 
+            // Reapply both guest rectangles when switching between an EGL surface and an FBO.
+            state_change_tracker_ |= STATE_CHANGED_VIEWPORT_RECT | STATE_CHANGED_SCISSOR_RECT;
             framebuffer_need_reconfigure_ = false;
         }
 
