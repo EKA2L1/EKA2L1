@@ -200,6 +200,7 @@ namespace eka2l1 {
                     thr->wait_obj = nullptr;
 
                     holding = thr;
+                    lock_count = 1;
 
                     // Try to get a thread to be in a mutex holding ready state (mutex hold pending)
                     if (pendings.empty()) {
@@ -212,6 +213,7 @@ namespace eka2l1 {
                 if (waits.empty()) {
                     // Nothing nothing nothing nothing....
                     holding = nullptr;
+                    lock_count = 0;
                     return true;
                 }
 
@@ -226,6 +228,7 @@ namespace eka2l1 {
 
                 // Push the next thread in wait queue to the pending queue
                 holding = ready_thread;
+                lock_count = 1;
 
                 if (!waits.empty()) {
                     put_top_wait_to_pending();

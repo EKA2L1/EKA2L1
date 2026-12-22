@@ -157,6 +157,10 @@ namespace eka2l1::kernel {
             // NOTE: Right now it's put into mutex's suspend queue waiting for resume
             // It's not reclaim right away. I think this is correct though.
             holding_->transfer_suspend_from_condvar(thr);
+        } else if (holding_->holder() && (holding_->holder() != thr)) {
+            // Stay blocked: dewait would make the thread runnable without the mutex
+            thr->state = thread_state::wait;
+            holding_->wait(thr);
         } else {
             thr->get_scheduler()->dewait(thr);
             holding_->wait(thr);
