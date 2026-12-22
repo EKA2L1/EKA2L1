@@ -820,7 +820,10 @@ namespace eka2l1 {
 
         stream_state_ = desired_state_;
 
-        // Launch the first buffer ready to be filled
+        // The client owns the first buffer until it plays it, so the render callback must not ask again.
+        if (desired_state_ == epoc::mmf_state_playing) {
+            static_cast<drivers::dsp_output_stream *>(stream_.get())->reserve_buffer_request();
+        }
         do_report_buffer_to_be_filled();
         stream_->start();
 

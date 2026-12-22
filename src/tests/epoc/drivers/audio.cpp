@@ -382,3 +382,51 @@ TEST_CASE("8-bit PCM WAV uses unsigned samples with silence at 128", "[audio]") 
     REQUIRE(output == std::vector<std::int16_t>{-32768, 0, 32512, 0});
 }
 #endif
+
+TEST_CASE("DevSound owns one initial refill until the first write", "[audio]") {
+    counting_output_stream stream(48000, 2, 0);
+    stream.format(eka2l1::drivers::PCM16_FOUR_CC_CODE);
+    stream.reserve_buffer_request();
+    REQUIRE_FALSE(stream.claim_more_buffer_request());
+    const std::uint8_t bytes[4] = {};
+    REQUIRE(stream.write(bytes, sizeof(bytes)));
+    REQUIRE(stream.claim_more_buffer_request());
+}
+
+#ifdef EKA2L1_HAS_FFMPEG
+#include <drivers/audio/backend/ffmpeg/dsp_ffmpeg.h>
+
+TEST_CASE("AAC survives split DevSound writes and a temporary empty queue", "[audio]") {
+    using namespace eka2l1::drivers;
+    struct adts_stream : dsp_output_stream_ffmpeg {
+        adts_stream() : dsp_output_stream_ffmpeg(nullptr) {
+            freq_ = 48000;
+            channels_ = 2;
+        }
+    };
+
+    // Synthetic 48 kHz stereo silence, one AAC-LC frame in ADTS.
+    const std::uint8_t frame[] = { 0xff, 0xf1, 0x4c, 0x80, 0x01, 0xbf, 0xfc, 0x21, 0x10, 0, 0, 0, 0x1c };
+    for (auto code : { AAC_FOUR_CC_CODE, ADTS_FOUR_CC_CODE }) {
+        adts_stream stream;
+        REQUIRE(stream.format(code));
+        std::vector<std::uint8_t> pcm;
+        for (unsigned split = 1; split < sizeof(frame); ++split) {
+            REQUIRE(stream.write(frame, split));
+            REQUIRE_FALSE(stream.decode_data(pcm));
+            REQUIRE(stream.write(frame + split, sizeof(frame) - split));
+            REQUIRE(stream.decode_data(pcm));
+            REQUIRE(pcm.size() == 4096);
+            REQUIRE_FALSE(stream.decode_data(pcm));
+        }
+
+        // The stream picks up at the next frame after corrupt bytes.
+        const std::uint8_t junk[] = { 0x12, 0x34, 0x56 };
+        REQUIRE(stream.write(junk, sizeof(junk)));
+        REQUIRE(stream.write(frame, sizeof(frame)));
+        while (stream.decode_data(pcm) && pcm.empty()) {
+        }
+        REQUIRE(pcm.size() == 4096);
+    }
+}
+#endif

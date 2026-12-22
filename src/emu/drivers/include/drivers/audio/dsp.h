@@ -36,6 +36,8 @@ namespace eka2l1::drivers {
         return ((c4 << 24) | (c3 << 16) | (c2 << 8) | c1);
     }
 
+    static constexpr four_cc AAC_FOUR_CC_CODE = make_four_cc(' ', 'A', 'A', 'C');
+    static constexpr four_cc ADTS_FOUR_CC_CODE = make_four_cc('A', 'D', 'T', 'S');
     static constexpr four_cc AMR_FOUR_CC_CODE = make_four_cc(' ', 'A', 'M', 'R');
     static constexpr four_cc MP3_FOUR_CC_CODE = make_four_cc(' ', 'M', 'P', '3');
     static constexpr four_cc PCM16_FOUR_CC_CODE = make_four_cc(' ', 'P', '1', '6');
@@ -152,6 +154,12 @@ namespace eka2l1::drivers {
          */
         virtual bool claim_more_buffer_request() {
             return false;
+        }
+
+        /**
+         * @brief   Mark a request the caller already sent, so the stream sends no other before the next write.
+         */
+        virtual void reserve_buffer_request() {
         }
 
         virtual const std::uint32_t volume() const {
