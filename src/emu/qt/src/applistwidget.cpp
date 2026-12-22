@@ -18,6 +18,7 @@
  */
 
 #include <QLineEdit>
+#include <QPointer>
 #include <QPainter>
 #include <QMovie>
 #include <QSettings>
@@ -245,20 +246,11 @@ applist_widget::applist_widget(QWidget *parent, eka2l1::applist_server *lister, 
     connect(search_bar_, &applist_search_bar::new_search, this, &applist_widget::on_search_content_changed);
     connect(device_combo_bar_, &applist_device_combo::device_combo_changed, this, &applist_widget::on_device_change_request);
     connect(j2me_mode_btn_, &QPushButton::clicked, this, &applist_widget::on_j2me_mode_btn_clicked);
-    connect(this, &applist_widget::new_registeration_item_come, this, &applist_widget::on_new_registeration_item_come, Qt::QueuedConnection);
 }
 
 applist_widget::~applist_widget() {
-    exit_mutex_.lock();
-
-    scanning_done_evt_.reset();
     should_dead_ = true;
-
-    exit_mutex_.unlock();
-
-    if (scanning_) {
-        scanning_done_evt_.wait();
-    }
+    scan_.waitForFinished();
 
     delete search_bar_;
     delete device_combo_bar_;
@@ -309,18 +301,13 @@ void applist_widget::on_list_widget_item_clicked(QListWidgetItem *item) {
 }
 
 void applist_widget::on_new_registeration_item_come(QListWidgetItem *item) {
-    if (item->text().contains(search_bar_->value(), Qt::CaseInsensitive)) {
-        item->setHidden(false);
-    } else {
-        item->setHidden(true);
-    }
-
-    const bool in_j2me = j2me_mode_btn_->isChecked();
-
-    if (in_j2me) {
-        list_j2me_widget_->addItem(item);
-    } else {
-        list_widget_->addItem(item);
+    // QListWidgetItem(parent) inserts immediately, even on a worker.
+    // Only the GUI thread may attach an item or change its visibility.
+    const bool in_j2me = static_cast<applist_widget_item *>(item)->is_j2me_;
+    (in_j2me ? list_j2me_widget_ : list_widget_)->addItem(item);
+    item->setHidden(!item->text().contains(search_bar_->value(), Qt::CaseInsensitive));
+    if (in_j2me != j2me_mode_btn_->isChecked()) {
+        return;
     }
 
     if (!loading_label_->isHidden()) {
@@ -339,8 +326,10 @@ void applist_widget::on_new_registeration_item_come(QListWidgetItem *item) {
 }
 
 void applist_widget::reload_whole_list() {
-    if (should_dead_) {
-        scanning_done_evt_.set();
+    // A refresh or tab change can arrive while processEvents is running.
+    // Finish delivering this scan before clearing a model for the next one.
+    if (scanning_) {
+        reload_pending_ = true;
         return;
     }
 
@@ -382,82 +371,41 @@ void applist_widget::reload_whole_list() {
     loading_label_->show();
     loading_gif_->start();
 
-    // This vector icon list is synced with
-    QFuture<void> future;
-
     const bool in_j2me = j2me_mode_btn_->isChecked();
-
-    if (in_j2me) {
-        future = QtConcurrent::run([this]() {
-            exit_mutex_.lock();
-            scanning_ = true;
-            exit_mutex_.unlock();
-
-            exit_mutex_.lock();
-
-            if (should_dead_) {
-                scanning_done_evt_.set();
-                return;
+    const bool hide_system = hide_system_apps_;
+    scanning_ = true;
+    scan_ = QtConcurrent::run([this, in_j2me, hide_system]() {
+        if (in_j2me) {
+            for (const auto &entry : lister_j2me_->get_entries()) {
+                if (should_dead_) return;
+                add_registeration_item_j2me(entry);
             }
-
-            std::vector<eka2l1::j2me::app_entry> entries = lister_j2me_->get_entries();
-            exit_mutex_.unlock();
-
-            for (std::size_t i = 0; i < entries.size(); i++) {
-                const std::lock_guard<std::mutex> guard(exit_mutex_);
-                if (should_dead_) {
-                    scanning_done_evt_.set();
-                    return;
-                }
-
-                add_registeration_item_j2me(entries[i]);
-            }
-
-            const std::lock_guard<std::mutex> guard(exit_mutex_);
-            scanning_ = false;
-            scanning_done_evt_.set();
-        });
-    } else {
-        future = QtConcurrent::run([this]() {
-            exit_mutex_.lock();
-            scanning_ = true;
-            exit_mutex_.unlock();
-
-            exit_mutex_.lock();
-            if (should_dead_) {
-                scanning_done_evt_.set();
-                return;
-            }
-            std::vector<eka2l1::apa_app_registry> &registries = lister_->get_registerations();
-            exit_mutex_.unlock();
-
-            for (std::size_t i = 0; i < registries.size(); i++) {
-                const std::lock_guard<std::mutex> guard(exit_mutex_);
-                if (should_dead_) {
-                    scanning_done_evt_.set();
-                    return;
-                }
-
-                if (!registries[i].caps.is_hidden) {
-                    if (!hide_system_apps_ || !registries[i].is_system_app()) {
-                        add_registeration_item_native(registries[i], static_cast<int>(i));
-                    }
+        } else {
+            auto &registries = lister_->get_registerations();
+            for (std::size_t i = 0; i < registries.size(); ++i) {
+                if (should_dead_) return;
+                auto &reg = registries[i];
+                if (!reg.caps.is_hidden && (!hide_system || !reg.is_system_app())) {
+                    add_registeration_item_native(reg, static_cast<int>(i));
                 }
             }
+        }
+    });
 
-            const std::lock_guard<std::mutex> guard(exit_mutex_);
-
-            scanning_ = false;
-            scanning_done_evt_.set();
-        });
-    }
-
-    while (!future.isFinished()) {
+    QPointer<applist_widget> self(this);
+    while (!scan_.isFinished()) {
         QCoreApplication::processEvents();
+        if (!self) return;
         std::this_thread::sleep_for(std::chrono::milliseconds(1));
     }
-    // Deliver the final scanned items before another reload can clear their owners.
     QCoreApplication::sendPostedEvents(this, QEvent::MetaCall);
+    if (!self) return;
+    scanning_ = false;
+    if (reload_pending_) {
+        reload_pending_ = false;
+        reload_whole_list();
+        return;
+    }
 
     if (in_j2me) {
         if (list_j2me_widget_->count() == 0) {
@@ -526,72 +474,65 @@ bool applist_widget::launch_from_widget_item(applist_widget_item *item, std::fun
 }
 
 void applist_widget::add_registeration_item_j2me(const eka2l1::j2me::app_entry &entry) {
-    QIcon display_icon;
-    QString icon_path_relocalized = QString::fromStdString(conf_.storage.join(entry.icon_path_).utf8());
-
-    if (entry.icon_path_.empty() || !QDir().exists(icon_path_relocalized)) {
-        display_icon = QIcon(":/assets/duck_tank.png");
-    } else {
-        QPixmap pixmap(icon_path_relocalized);
-        pixmap = pixmap.scaled(ICON_GRID_SIZE - QSize(4, 4));
-
-        display_icon = QIcon(pixmap);
-    }
-
-    QListWidgetItem *newItem = new applist_widget_item(display_icon, QString::fromStdString(entry.title_),
-        static_cast<int>(entry.id_), true, list_j2me_widget_);
-
-    newItem->setSizeHint(ICON_GRID_SIZE + QSize(20, 20));
-    newItem->setTextAlignment(Qt::AlignHCenter | Qt::AlignBottom);
-
-    emit new_registeration_item_come(newItem);
+    const QString path = QString::fromStdString(conf_.storage.join(entry.icon_path_).utf8());
+    const QImage image = entry.icon_path_.empty() ? QImage() : QImage(path);
+    const auto title = QString::fromStdString(entry.title_);
+    const int id = static_cast<int>(entry.id_);
+    QMetaObject::invokeMethod(this, [this, image, title, id]() {
+        const QIcon icon = image.isNull() ? QIcon(":/assets/duck_tank.png")
+                                         : QIcon(QPixmap::fromImage(image).scaled(ICON_GRID_SIZE - QSize(4, 4)));
+        auto *item = new applist_widget_item(icon, title, id, true, nullptr);
+        item->setSizeHint(ICON_GRID_SIZE + QSize(20, 20));
+        item->setTextAlignment(Qt::AlignHCenter | Qt::AlignBottom);
+        on_new_registeration_item_come(item);
+    }, Qt::QueuedConnection);
 }
 
 void applist_widget::add_registeration_item_native(eka2l1::apa_app_registry &reg, const int index) {
     QString app_name = QString::fromUtf16(reg.mandatory_info.long_caption.to_std_string(nullptr).data(), reg.mandatory_info.long_caption.get_length());
 
     auto image = lister_->get_host_icon(reg, eka2l1::add_path(conf_.storage, "cache/icons"));
-    const bool icon_pair_rendered = image.has_value();
-    QPixmap final_pixmap;
+    QImage rgba;
     if (image) {
-        QImage rgba(image->pixels.data(), image->size.x, image->size.y,
-            QImage::Format_RGBA8888_Premultiplied);
-        final_pixmap = QPixmap::fromImage(rgba.copy());
+        rgba = QImage(image->pixels.data(), image->size.x, image->size.y,
+            QImage::Format_RGBA8888_Premultiplied).copy();
     }
+    // Queue owned image data, never a raw item attached to a live model.
+    // Qt discards the callback and the image if the receiver is destroyed.
+    const auto uid = reg.mandatory_info.uid;
+    QMetaObject::invokeMethod(this, [this, rgba, app_name, index, uid]() {
+        const auto final_pixmap = QPixmap::fromImage(rgba);
+        QIcon final_icon;
 
-    QIcon final_icon;
-
-    if (!icon_pair_rendered) {
-        final_icon = QIcon(":/assets/duck_tank.png");
-    } else {
-        if ((final_pixmap.size().width() < ICON_GRID_SIZE.width()) && (final_pixmap.size().height() < ICON_GRID_SIZE.height())) {
-            // Centered aspect fit: S60 AIF list icons are 42x29, and stretching them
-            // over the square grid cell squashes every legacy icon.
-            QSize scaled_size = final_pixmap.size().scaled(ICON_GRID_SIZE, Qt::KeepAspectRatio);
-            QRect position_to_draw = QRect(QPoint((ICON_GRID_SIZE.width() - scaled_size.width()) / 2,
-                (ICON_GRID_SIZE.height() - scaled_size.height()) / 2), scaled_size);
-            QPixmap another_pixmap(ICON_GRID_SIZE);
-            another_pixmap.fill(Qt::transparent);
-
-            QPainter another_pixmap_painter(&another_pixmap);
-            another_pixmap_painter.setRenderHint(QPainter::SmoothPixmapTransform, true);
-            another_pixmap_painter.drawPixmap(position_to_draw, final_pixmap);
-
-            final_icon = QIcon(another_pixmap);
+        if (rgba.isNull()) {
+            final_icon = QIcon(":/assets/duck_tank.png");
         } else {
-            final_icon = QIcon(final_pixmap);
+            if ((final_pixmap.size().width() < ICON_GRID_SIZE.width()) && (final_pixmap.size().height() < ICON_GRID_SIZE.height())) {
+                // Centered aspect fit: S60 AIF list icons are 42x29, and stretching them
+                // over the square grid cell squashes every legacy icon.
+                QSize scaled_size = final_pixmap.size().scaled(ICON_GRID_SIZE, Qt::KeepAspectRatio);
+                QRect position_to_draw = QRect(QPoint((ICON_GRID_SIZE.width() - scaled_size.width()) / 2,
+                    (ICON_GRID_SIZE.height() - scaled_size.height()) / 2), scaled_size);
+                QPixmap another_pixmap(ICON_GRID_SIZE);
+                another_pixmap.fill(Qt::transparent);
+
+                QPainter another_pixmap_painter(&another_pixmap);
+                another_pixmap_painter.setRenderHint(QPainter::SmoothPixmapTransform, true);
+                another_pixmap_painter.drawPixmap(position_to_draw, final_pixmap);
+
+                final_icon = QIcon(another_pixmap);
+            } else {
+                final_icon = QIcon(final_pixmap);
+            }
         }
-    }
 
-    QListWidgetItem *newItem = new applist_widget_item(final_icon, app_name, index, false, list_widget_);
-    newItem->setSizeHint(ICON_GRID_SIZE + QSize(20, 20));
-    newItem->setTextAlignment(Qt::AlignHCenter | Qt::AlignBottom);
+        QListWidgetItem *newItem = new applist_widget_item(final_icon, app_name, index, false, nullptr);
+        newItem->setSizeHint(ICON_GRID_SIZE + QSize(20, 20));
+        newItem->setTextAlignment(Qt::AlignHCenter | Qt::AlignBottom);
 
-    // Sometimes app can't have full name. Just display it :)
-    QString tool_tip = app_name + tr("<br>App UID: 0x%1").arg(reg.mandatory_info.uid, 0, 16);
-    newItem->setToolTip(tool_tip);
-
-    emit new_registeration_item_come(newItem);
+        newItem->setToolTip(app_name + tr("<br>App UID: 0x%1").arg(uid, 0, 16));
+        on_new_registeration_item_come(newItem);
+    }, Qt::QueuedConnection);
 }
 
 void applist_widget::set_hide_system_apps(const bool should_hide) {
