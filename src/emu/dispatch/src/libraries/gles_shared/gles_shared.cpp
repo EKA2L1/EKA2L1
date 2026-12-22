@@ -2759,6 +2759,15 @@ namespace eka2l1::dispatch {
         drivers::buffer_upload_hint upload_hint;
 
         switch (usage) {
+        case GL_STREAM_DRAW_EMU:
+            // ES 2.0 adds STREAM_DRAW. ES 1.x only accepts STATIC and DYNAMIC.
+            if (ctx->context_type() != EGL_GLES2_CONTEXT) {
+                controller.push_error(ctx, GL_INVALID_ENUM);
+                return;
+            }
+            upload_hint = static_cast<drivers::buffer_upload_hint>(drivers::buffer_upload_stream | drivers::buffer_upload_draw);
+            break;
+
         case GL_STATIC_DRAW_EMU:
             upload_hint = static_cast<drivers::buffer_upload_hint>(drivers::buffer_upload_static | drivers::buffer_upload_draw);
             break;

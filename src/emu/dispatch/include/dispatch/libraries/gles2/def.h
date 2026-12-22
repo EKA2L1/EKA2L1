@@ -290,6 +290,9 @@ namespace eka2l1::dispatch {
         std::uint32_t completed() const;
         std::uint32_t ready_for_draw(egl_controller &controller, drivers::graphics_driver *drv);
         std::uint32_t format_compatible_for_read(const std::uint32_t format, const std::uint32_t dttype) const;
+        // Copies tightly sized rows between the driver's 4-byte alignment and the guest's.
+        static void repack_rows(const std::uint8_t *source, std::uint8_t *dest, const eka2l1::vec2 &size,
+            std::uint32_t bytes_per_pixel, std::uint32_t pack_alignment);
         bool get_pair_read_specs(std::uint32_t &format, std::uint32_t &ttype) const;
         void on_texture_destruction(gles_driver_texture *texture);
 

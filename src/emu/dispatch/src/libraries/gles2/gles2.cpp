@@ -21,6 +21,7 @@
 #include <dispatch/libraries/gles2/gles2.h>
 #include <dispatch/libraries/gles2/def.h>
 
+#include <common/algorithm.h>
 #include <dispatch/dispatcher.h>
 #include <drivers/graphics/graphics.h>
 #include <system/epoc.h>
@@ -28,6 +29,9 @@
 #include <kernel/kernel.h>
 
 #include <cmath>
+#include <cstring>
+#include <memory>
+#include <new>
 #include <type_traits>
 
 namespace eka2l1::dispatch {
@@ -1534,6 +1538,17 @@ APPLY_PENDING_ROUTES:
 
         case GL_MAX_VERTEX_ATTRIBS_EMU:
             *params = static_cast<T>(GLES2_EMU_MAX_VERTEX_ATTRIBS_COUNT);
+            break;
+
+        // Every supported host GL exposes at least 1024 uniform components
+        // per stage and 64 varying components to translated ES shaders.
+        case GL_MAX_VERTEX_UNIFORM_VECTORS_EMU:
+        case GL_MAX_FRAGMENT_UNIFORM_VECTORS_EMU:
+            *params = static_cast<T>(256);
+            break;
+
+        case GL_MAX_VARYING_VECTORS_EMU:
+            *params = static_cast<T>(15);
             break;
 
         case GL_NUM_SHADER_BINARY_FORMATS_EMU:
@@ -3057,6 +3072,16 @@ APPLY_PENDING_ROUTES:
         program_obj->bind_attribute_to_index(name, index);
     }
     
+    void gles_framebuffer_object::repack_rows(const std::uint8_t *source, std::uint8_t *dest, const eka2l1::vec2 &size,
+        std::uint32_t bytes_per_pixel, std::uint32_t pack_alignment) {
+        const std::size_t row_size = static_cast<std::size_t>(size.x) * bytes_per_pixel;
+        const std::size_t source_stride = common::align(row_size, std::size_t(4));
+        const std::size_t dest_stride = common::align(row_size, std::size_t(pack_alignment));
+        for (int y = 0; y < size.y; ++y) {
+            std::memcpy(dest + y * dest_stride, source + y * source_stride, row_size);
+        }
+    }
+
     BRIDGE_FUNC_LIBRARY(void, gl_read_pixels_emu, std::int32_t x, std::int32_t y, std::int32_t width, std::int32_t height, std::uint32_t format,
         std::uint32_t type, void *data_ptr) {
         egl_context_es2 *ctx = get_es2_active_context(sys);
@@ -3067,6 +3092,14 @@ APPLY_PENDING_ROUTES:
         dispatcher *dp = sys->get_dispatcher();
         dispatch::egl_controller &controller = dp->get_egl_controller();
         gles_framebuffer_object *fb_obj = get_binded_framebuffer_object_gles(ctx, controller);
+
+        if (width < 0 || height < 0) {
+            controller.push_error(ctx, GL_INVALID_VALUE);
+            return;
+        }
+        if (!width || !height || !data_ptr) {
+            return;
+        }
 
         // Framebuffer handle on driver side still 0 = not drawn anything yet. Don't waste time
         // Maybe we should still read though. No one knows
@@ -3128,8 +3161,24 @@ APPLY_PENDING_ROUTES:
                 return;
             }
         } else {
-            drivers::read_framebuffer(drv, fb_obj->handle_value(), eka2l1::vec2(x, y), eka2l1::vec2(width, height),
-                format_for_read, data_type_for_read, data_ptr);
+            const eka2l1::vec2 size(width, height);
+            if (ctx->pack_alignment_ == 4) {
+                drivers::read_framebuffer(drv, fb_obj->handle_value(), eka2l1::vec2(x, y), size,
+                    format_for_read, data_type_for_read, data_ptr);
+                return;
+            }
+
+            const std::uint32_t bytes = (type != GL_UNSIGNED_BYTE_EMU) ? 2 : ((format == GL_RGBA_EMU) ? 4 : 3);
+            const std::size_t stride = common::align(static_cast<std::size_t>(width) * bytes, std::size_t(4));
+            std::unique_ptr<std::uint8_t[]> buffer(new (std::nothrow) std::uint8_t[stride * height]);
+            if (!buffer) {
+                controller.push_error(ctx, GL_OUT_OF_MEMORY);
+                return;
+            }
+            drivers::read_framebuffer(drv, fb_obj->handle_value(), eka2l1::vec2(x, y), size,
+                format_for_read, data_type_for_read, buffer.get());
+            gles_framebuffer_object::repack_rows(buffer.get(), static_cast<std::uint8_t *>(data_ptr), size,
+                bytes, ctx->pack_alignment_);
         }
     }
 

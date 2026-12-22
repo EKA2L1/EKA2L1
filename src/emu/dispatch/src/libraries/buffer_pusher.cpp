@@ -58,7 +58,8 @@ namespace eka2l1::dispatch {
     }
 
     void graphics_buffer_pusher::flush(drivers::graphics_command_builder &builder) {
-        for (std::uint8_t i = 0; i <= current_buffer_; i++) {
+        const bool pending = current_buffer_ < buffers_.size() && buffers_[current_buffer_].used_size_ != 0;
+        for (std::size_t i = 0; i <= current_buffer_; i++) {
             if (i == buffers_.size()) {
                 break;
             }
@@ -76,8 +77,9 @@ namespace eka2l1::dispatch {
             buffers_[i].used_size_ = 0;
         }
 
-        // Move on, these others might still be used
-        if (size_per_buffer_ != 0) {
+        // Move on, these others might still be used. A flush with nothing
+        // staged keeps the current buffer instead of allocating another.
+        if (size_per_buffer_ != 0 && pending) {
             current_buffer_++;
             
             if (current_buffer_ >= buffers_.size()) {
