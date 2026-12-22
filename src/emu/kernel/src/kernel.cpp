@@ -551,6 +551,10 @@ namespace eka2l1 {
         cpu_->exception_handler = [this](arm::exception_type exception_type, const std::uint32_t data) -> bool {
             return cpu_exception_handler(cpu_, exception_type, data);
         };
+
+        cpu_->is_read_only = [this](const std::uint32_t addr) -> bool {
+            return is_read_only_code(addr);
+        };
     }
 
     eka2l1::ptr<kernel_global_data> kernel_system::get_global_user_data_pointer() {
@@ -686,6 +690,44 @@ namespace eka2l1 {
             if (codeseg_loaded_callback_func)
                 codeseg_loaded_callback_func(lib_name, attacher, target);
         }
+    }
+
+    bool kernel_system::is_read_only_code(const address addr) {
+        // Translation runs without the kernel lock, and other threads can load code.
+        const std::lock_guard<std::mutex> guard(kern_lock_);
+        kernel::process *pr = crr_process();
+        if (!pr) {
+            return false;
+        }
+
+        if (pr != code_ranges_process_ || code_ranges_generation_ != code_layout_generation_) {
+            code_ranges_.clear();
+            for (const auto &seg_obj : codesegs_) {
+                auto *seg = reinterpret_cast<kernel::codeseg *>(seg_obj.get());
+                if (!seg) {
+                    continue;
+                }
+                const address beg = seg->get_code_run_addr(pr);
+                const std::uint32_t size = seg->get_text_size();
+                if (beg && size) {
+                    code_ranges_.emplace_back(beg, beg + size);
+                }
+            }
+            std::sort(code_ranges_.begin(), code_ranges_.end());
+            code_ranges_process_ = pr;
+            code_ranges_generation_ = code_layout_generation_;
+        }
+
+        auto it = std::upper_bound(code_ranges_.begin(), code_ranges_.end(), std::make_pair(addr, ~address(0)));
+        // Ranges can nest (a segment reused at the same base): check the
+        // closest few starts at or below addr.
+        for (int i = 0; i < 4 && it != code_ranges_.begin(); ++i) {
+            --it;
+            if (addr >= it->first && addr + 8 <= it->second) {
+                return true;
+            }
+        }
+        return false;
     }
 
     void kernel_system::run_imb_range_callback(kernel::process *caller, address range_addr, const std::size_t range_size) {
@@ -873,6 +915,10 @@ namespace eka2l1 {
     bool kernel_system::destroy(kernel_obj_ptr obj) {
         if (!obj || wiping_) {
             return true;
+        }
+
+        if (obj->get_object_type() == kernel::object_type::codeseg) {
+            code_layout_changed();
         }
 
         switch (obj->get_object_type()) {

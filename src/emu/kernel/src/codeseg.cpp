@@ -193,6 +193,7 @@ namespace eka2l1::kernel {
     }
 
     bool codeseg::attach(kernel::process *new_foe, const bool forcefully) {
+        kern->code_layout_changed();
         if (!new_foe && !forcefully) {
             return false;
         }
@@ -454,6 +455,7 @@ namespace eka2l1::kernel {
     }
 
     bool codeseg::detach(kernel::process *de_foe, const bool process_dead) {
+        kern->code_layout_changed();
         if (mark) {
             return true;
         }

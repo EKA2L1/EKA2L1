@@ -26,7 +26,9 @@
 #include <dynarmic/interface/A32/config.h>
 #include <dynarmic/interface/exclusive_monitor.h>
 
+#include <array>
 #include <map>
+#include <vector>
 #include <memory>
 
 namespace eka2l1 {
@@ -75,6 +77,9 @@ namespace eka2l1 {
 
             arm::dyncom_core interpreter;
             Dynarmic::TLB<9> tlb_obj;
+            using pages_type = std::array<std::uint8_t *, Dynarmic::A32::UserConfig::NUM_PAGE_TABLE_ENTRIES>;
+            std::unique_ptr<pages_type> pages;
+            std::vector<std::uint32_t> active_pages;
 
             std::uint32_t ticks_executed{ 0 };
             std::uint32_t ticks_target{ 0 };

@@ -6,6 +6,7 @@ add_subdirectory(common)
 add_executable(ekatests 
 	tests.cpp
     control.cpp
+    cpu.cpp
     platform.cpp
     ${COMMON_TEST_FILES}
     ${CORE_TEST_FILES})
