@@ -1841,7 +1841,8 @@ namespace eka2l1::drivers {
     }
 
     void ogl_graphics_driver::load_gl_state() {
-        glUseProgram(backup.last_program);
+        // Switching programs may have retired the old delete-pending program.
+        glUseProgram(backup.last_program && glIsProgram(backup.last_program) ? backup.last_program : 0);
         glActiveTexture(static_cast<GLenum>(backup.last_active_texture));
         glBindTexture(GL_TEXTURE_2D, backup.last_texture);
         glBindVertexArray(backup.last_vertex_array);
@@ -2104,8 +2105,10 @@ namespace eka2l1::drivers {
 
     void ogl_graphics_driver::abort() {
         list_queue.abort();
-        should_stop = true;
-
+        {
+            std::lock_guard<std::mutex> lock(mut_);
+            should_stop = true;
+        }
         cond_.notify_all();
     }
 
