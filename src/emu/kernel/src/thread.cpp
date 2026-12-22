@@ -258,6 +258,8 @@ namespace eka2l1 {
             , exit_reason(0)
             , exit_type(entity_exit_type::pending)
             , create_time(0)
+            , last_run_time(0)
+            , total_real_run_time(0)
             , exception_handler(0)
             , exception_mask(0)
             , trap_stack(0)
@@ -506,11 +508,9 @@ namespace eka2l1 {
             return true;
         }
 
-        std::uint64_t thread::poll_clock(const std::uint32_t source, const std::uint64_t now_us, const std::uint64_t period_us) {
+        std::uint64_t thread::poll_clock(const std::uint32_t source, const std::uint64_t value, const std::uint32_t until_next_us) {
             // Far more same-value reads than real per-frame bookkeeping does within one period.
             static constexpr std::uint32_t SPIN_READ_THRESHOLD = 256;
-
-            const std::uint64_t value = now_us / period_us;
 
             if ((clock_poll_source != source) || (clock_poll_value != value)) {
                 clock_poll_source = source;
@@ -531,8 +531,7 @@ namespace eka2l1 {
                 return value;
             }
 
-            const std::uint64_t next_boundary_us = (value + 1) * period_us;
-            if (!sleep(static_cast<std::uint32_t>(next_boundary_us - now_us))) {
+            if (!sleep(until_next_us)) {
                 return value;
             }
 

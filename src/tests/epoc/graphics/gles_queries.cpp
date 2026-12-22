@@ -476,3 +476,18 @@ TEST_CASE("Native bitmap writer ownership ends with its EGL surface", "[egl][pix
     first.reset();
     REQUIRE(cache.set_bitmap_writer(&bitmap, second));
 }
+
+TEST_CASE("GLES2 framebuffer reads honour the guest pack alignment", "[gles2][readpixels]") {
+    // Two rows of three RGB565 pixels, padded to four bytes by the driver.
+    const std::array<std::uint8_t, 16> host{ 1, 2, 3, 4, 5, 6, 0, 0, 7, 8, 9, 10, 11, 12, 0, 0 };
+
+    std::array<std::uint8_t, 12> tight{};
+    gles_framebuffer_object::repack_rows(host.data(), tight.data(), { 3, 2 }, 2, 1);
+    REQUIRE(tight == std::array<std::uint8_t, 12>{ 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12 });
+
+    // Padding bytes between rows stay untouched.
+    std::array<std::uint8_t, 14> padded;
+    padded.fill(99);
+    gles_framebuffer_object::repack_rows(host.data(), padded.data(), { 3, 2 }, 2, 8);
+    REQUIRE(padded == std::array<std::uint8_t, 14>{ 1, 2, 3, 4, 5, 6, 99, 99, 7, 8, 9, 10, 11, 12 });
+}

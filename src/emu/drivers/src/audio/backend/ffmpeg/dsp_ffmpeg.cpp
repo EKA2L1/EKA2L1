@@ -31,6 +31,8 @@ namespace eka2l1::drivers {
     static constexpr std::uint32_t CUSTOM_IO_BUFFER_SIZE = 8192;
 
     static std::map<four_cc, AVCodecID> FOUR_CC_TO_FFMPEG_CODEC_MAP = {
+        { AAC_FOUR_CC_CODE, AV_CODEC_ID_AAC },
+        { ADTS_FOUR_CC_CODE, AV_CODEC_ID_AAC },
         { AMR_FOUR_CC_CODE, AV_CODEC_ID_AMR_NB },
         { MP3_FOUR_CC_CODE, AV_CODEC_ID_MP3 },
         { PCM16_FOUR_CC_CODE, AV_CODEC_ID_PCM_S16LE },
@@ -48,6 +50,7 @@ namespace eka2l1::drivers {
         , av_format_(nullptr)
         , io_(nullptr)
         , custom_io_buffer_(nullptr)
+        , parser_(nullptr)
         , timestamp_in_base_(0)
         , state_(STATE_NONE) {
         format(PCM16_FOUR_CC_CODE);
@@ -63,6 +66,8 @@ namespace eka2l1::drivers {
         if (codec_) {
             avcodec_free_context(&codec_);
         }
+
+        av_parser_close(parser_);
 
         if (av_format_) {
             avformat_close_input(&av_format_);
@@ -100,6 +105,9 @@ namespace eka2l1::drivers {
 
     bool dsp_output_stream_ffmpeg::format(const four_cc fmt) {
         if ((fmt == PCM16_FOUR_CC_CODE) || (fmt == PCM8_FOUR_CC_CODE)) {
+            av_parser_close(parser_);
+            parser_ = nullptr;
+
             if (codec_) {
                 avcodec_free_context(&codec_);
 
@@ -175,6 +183,17 @@ namespace eka2l1::drivers {
             return false;
         }
 
+        // Without a decoder configuration, DevSound clients send AAC as an ADTS stream.
+        av_parser_close(parser_);
+        parser_ = nullptr;
+        if (find_result->second == AV_CODEC_ID_AAC) {
+            parser_ = av_parser_init(AV_CODEC_ID_AAC);
+            if (!parser_) {
+                LOG_ERROR(DRIVER_AUD, "AAC parser not available in ffmpeg!");
+                return false;
+            }
+        }
+
         format_ = fmt;
         state_ = STATE_NONE;
 
@@ -185,7 +204,7 @@ namespace eka2l1::drivers {
         const std::lock_guard<std::mutex> guard(decode_lock_);
 
         const bool all_zero = std::all_of(original, original + original_size, [](std::uint8_t i) { return i==0; });
-        if (all_zero) {
+        if (all_zero && !parser_) {
             // Queue buffer
             buffer_.push(reinterpret_cast<const std::uint16_t*>(original), (original_size + 1) / 2);
             return;
@@ -195,12 +214,27 @@ namespace eka2l1::drivers {
         std::memcpy(queued_data_.data() + queued_data_.size() - original_size, original, original_size);
     }
 
-    bool dsp_output_stream_ffmpeg::decode_data(std::vector<std::uint8_t> &dest) {
-        dest.clear();
-
-        if (queued_data_.empty()) {
-            // Nothing more to resolve
-            return false;
+    bool dsp_output_stream_ffmpeg::read_packet(AVPacket *packet) {
+        if (parser_) {
+            // A write may end inside a frame, which must not look like the end of the stream.
+            std::uint8_t *frame = nullptr;
+            int frame_size = 0;
+            while (!frame_size && !queued_data_.empty()) {
+                const int available = static_cast<int>(queued_data_.size());
+                queued_data_.resize(available + AV_INPUT_BUFFER_PADDING_SIZE);
+                const int used = av_parser_parse2(parser_, codec_, &frame, &frame_size, queued_data_.data(), available,
+                    AV_NOPTS_VALUE, AV_NOPTS_VALUE, 0);
+                const bool copied = !frame_size || (av_new_packet(packet, frame_size) >= 0);
+                if (copied && frame_size) {
+                    std::memcpy(packet->data, frame, frame_size);
+                }
+                queued_data_.resize(available);
+                queued_data_.erase(queued_data_.begin(), queued_data_.begin() + used);
+                if (!copied) {
+                    return false;
+                }
+            }
+            return frame_size != 0;
         }
 
         if (!av_format_ || (state_ == STATE_NONE)) {
@@ -258,12 +292,27 @@ namespace eka2l1::drivers {
             return false;
         }
 
+        return av_read_frame(av_format_, packet) >= 0;
+    }
+
+    bool dsp_output_stream_ffmpeg::decode_data(std::vector<std::uint8_t> &dest) {
+        const std::lock_guard<std::mutex> guard(decode_lock_);
+        dest.clear();
+
+        if (queued_data_.empty()) {
+            // Nothing more to resolve
+            return false;
+        }
+
         AVPacket *packet = av_packet_alloc();
-        if (av_read_frame(av_format_, packet) < 0) {
+        if (!packet) {
+            return false;
+        }
+        if (!read_packet(packet)) {
             av_packet_free(&packet);
             return false;
         }
-        
+
         int err = avcodec_send_packet(codec_, packet);
         av_packet_free(&packet);
 

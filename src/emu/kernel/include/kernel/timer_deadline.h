@@ -25,6 +25,20 @@
 #include <optional>
 
 namespace eka2l1::kernel {
+    struct clock_sample {
+        std::uint64_t ticks;
+        std::uint32_t until_next_us;
+    };
+
+    // The fast counter's 32768 Hz period is fractional in microseconds.
+    constexpr clock_sample sample_counter(std::uint64_t now_us, std::uint32_t hz) {
+        constexpr std::uint64_t second = 1000000;
+        const auto scaled = (now_us % second) * hz;
+        const auto remaining = second - scaled % second;
+        return { (now_us / second) * hz + scaled / second,
+            static_cast<std::uint32_t>((remaining + hz - 1) / hz) };
+    }
+
     // Model the nominal 64 Hz queue; hardware also has nanokernel rounding jitter.
     constexpr std::uint64_t tick_timer_deadline(std::uint64_t now, std::uint64_t interval_us) {
         constexpr std::uint64_t period = 1000000 / epoc::TICK_TIMER_HZ;

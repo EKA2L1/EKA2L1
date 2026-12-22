@@ -369,9 +369,8 @@ namespace eka2l1 {
             bool sleep(std::uint32_t ussecs);
             bool sleep_nof(eka2l1::ptr<epoc::request_status> sts, std::uint32_t mssecs);
 
-            // Returns now_us / period_us. A thread that keeps reading an unchanged value is
-            // spinning on the clock: it sleeps to the next period boundary and gets that value.
-            std::uint64_t poll_clock(const std::uint32_t source, const std::uint64_t now_us, const std::uint64_t period_us);
+            // A spin on an unchanged counter can sleep until the next tick.
+            std::uint64_t poll_clock(std::uint32_t source, std::uint64_t value, std::uint32_t until_next_us);
 
             // Caller must hold the kernel lock from thread lookup through notification.
             void notify_sleep(const int errcode);

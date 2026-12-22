@@ -198,6 +198,10 @@ namespace eka2l1::arm {
             return ret;
         }
 
+        bool IsReadOnlyMemory(Dynarmic::A32::VAddr addr) override {
+            return parent.is_read_only && parent.is_read_only(addr);
+        }
+
         uint32_t MemoryRead32(Dynarmic::A32::VAddr addr) override {
             std::uint32_t ret = 0;
             if (handle_read_status(parent.read_32bit(addr, &ret), addr)) {
@@ -335,12 +339,18 @@ namespace eka2l1::arm {
     };
 
     std::unique_ptr<Dynarmic::A32::Jit> make_jit(std::unique_ptr<dynarmic_core_callback> &callback, Dynarmic::TLB<9> &tlb_obj,
+        decltype(Dynarmic::A32::UserConfig::page_table) pages,
         std::shared_ptr<dynarmic_core_cp15> cp15, Dynarmic::ExclusiveMonitor *monitor) {
         Dynarmic::A32::UserConfig config;
         config.callbacks = callback.get();
         config.coprocessors[15] = cp15;
-        config.tlb_entries = tlb_obj.entries.data();
-        config.tlb_index_mask_bits = 9;
+        if (pages) {
+            config.page_table = pages;
+            config.absolute_offset_page_table = true;
+        } else {
+            config.tlb_entries = tlb_obj.entries.data();
+            config.tlb_index_mask_bits = 9;
+        }
         config.global_monitor = monitor;
         config.define_unpredictable_behaviour = true;
         config.arch_version = Dynarmic::A32::ArchVersion::v6T2;
@@ -358,7 +368,10 @@ namespace eka2l1::arm {
 
         auto monitor_bb = reinterpret_cast<dynarmic_exclusive_monitor *>(monitor);
 
-        jit = make_jit(cb, tlb_obj, cp15, &monitor_bb->monitor_);
+#if defined(__aarch64__) && defined(__APPLE__)
+        pages = std::make_unique<pages_type>();
+#endif
+        jit = make_jit(cb, tlb_obj, pages.get(), cp15, &monitor_bb->monitor_);
     }
 
     dynarmic_core::~dynarmic_core() {
@@ -451,6 +464,9 @@ namespace eka2l1::arm {
     }
 
     void dynarmic_core::load_context(const thread_context &ctx) {
+        // A new thread must not inherit the previous thread's LDREX reservation.
+        jit->ClearExclusiveState();
+
         for (uint8_t i = 0; i < 16; i++) {
             jit->Regs()[i] = ctx.cpu_registers[i];
         }
@@ -470,6 +486,22 @@ namespace eka2l1::arm {
     }
 
     void dynarmic_core::set_tlb_page(address vaddr, std::uint8_t *ptr, prot protection) {
+        if (pages) {
+            auto &entry = (*pages)[vaddr >> 12];
+            if (protection != prot_read_write && protection != prot_read_write_exec) {
+                entry = nullptr;
+                return;
+            }
+            if (!entry) {
+                // Repeated dirty/re-map cycles can enqueue the same page.
+                if (active_pages.size() >= pages->size()) {
+                    flush_tlb();
+                }
+                active_pages.push_back(vaddr >> 12);
+            }
+            entry = reinterpret_cast<std::uint8_t *>(reinterpret_cast<std::uintptr_t>(ptr) - vaddr);
+            return;
+        }
         Dynarmic::MemoryPermission prot_flags = Dynarmic::MemoryPermission::Read;
         switch (protection) {
         case prot_read:
@@ -496,10 +528,21 @@ namespace eka2l1::arm {
     }
 
     void dynarmic_core::dirty_tlb_page(address addr) {
+        if (pages) {
+            (*pages)[addr >> 12] = nullptr;
+            return;
+        }
         tlb_obj.MakeDirty(addr);
     }
 
     void dynarmic_core::flush_tlb() {
+        if (pages) {
+            for (auto page : active_pages) {
+                (*pages)[page] = nullptr;
+            }
+            active_pages.clear();
+            return;
+        }
         tlb_obj.Flush();
     }
 

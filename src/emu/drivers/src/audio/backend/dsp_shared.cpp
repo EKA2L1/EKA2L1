@@ -157,6 +157,10 @@ namespace eka2l1::drivers {
         return !more_requested.exchange(true);
     }
 
+    void dsp_output_stream_shared::reserve_buffer_request() {
+        more_requested = true;
+    }
+
     std::size_t dsp_output_stream_shared::low_water_mark_samples() const {
         // Real MMF hands the client buffer to the sound device as soon as it arrives and
         // completes the copy notification right away, so the client always has a whole

@@ -631,6 +631,14 @@ namespace eka2l1::dispatch {
         }
     }
 
+    float egl_context_es_shared::draw_target_scale() const {
+        // Texture attachments share their storage with glTexSubImage2D and gl_FragCoord.
+        if (context_type() == EGL_GLES2_CONTEXT && static_cast<const egl_context_es2 *>(this)->binded_framebuffer_) {
+            return 1.0f;
+        }
+        return draw_surface_->current_scale_;
+    }
+
     void egl_context_es_shared::flush_state_changes() {
         make_object_issuer();
         while (!texture_update_list_.empty()) {
@@ -652,7 +660,7 @@ namespace eka2l1::dispatch {
                 scissor_bl_.size = draw_surface_->dimension_;
             }
             eka2l1::rect scissor_bl_scaled = scissor_bl_;
-            scissor_bl_scaled.scale(draw_surface_->current_scale_);
+            scissor_bl_scaled.scale(draw_target_scale());
             scissor_bl_scaled.size.y *= -1;
 
             cmd_builder_.clip_rect(scissor_bl_scaled);
@@ -669,7 +677,7 @@ namespace eka2l1::dispatch {
             eka2l1::rect viewport_transformed = viewport_bl_;
 
             // Make viewport bottom left
-            viewport_transformed.scale(draw_surface_->current_scale_);
+            viewport_transformed.scale(draw_target_scale());
             viewport_transformed.size.y *= -1;
 
             cmd_builder_.set_viewport(viewport_transformed);
@@ -826,11 +834,11 @@ namespace eka2l1::dispatch {
         eka2l1::rect viewport_transformed = viewport_bl_;
         eka2l1::rect clip_rect_transformed = scissor_bl_;
 
-        viewport_transformed.scale(draw_surface_->current_scale_);
+        viewport_transformed.scale(draw_target_scale());
         viewport_transformed.size.y *= -1;
 
         // Scale and make scissor bottom left.
-        clip_rect_transformed.scale(draw_surface_->current_scale_);
+        clip_rect_transformed.scale(draw_target_scale());
         clip_rect_transformed.size.y *= -1;
 
         cmd_builder_.clip_rect(clip_rect_transformed);
@@ -872,7 +880,7 @@ namespace eka2l1::dispatch {
     }
 
     void gles_driver_texture::snapshot_state(kernel::state_archive &ar) {
-        ar(internal_format_, min_filter_, mag_filter_, wrap_s_, wrap_t_, max_anisotrophy_, current_scale_,
+        ar(internal_format_, min_filter_, mag_filter_, wrap_s_, wrap_t_, max_anisotrophy_,
             auto_regen_mipmap_, mipmap_gened_, images_, size_, texture_type_);
     }
 
@@ -1069,7 +1077,6 @@ namespace eka2l1::dispatch {
         , mipmap_gened_(false)
         , texture_type_(GLES_DRIVER_TEXTURE_TYPE_NONE)
         , max_anisotrophy_(-1.0f)
-        , current_scale_(1.0f)
         , change_flags_(0) {
     }
 
@@ -1196,48 +1203,6 @@ namespace eka2l1::dispatch {
         }
 
         return 0;
-    }
-
-    void gles_driver_texture::try_upscale() {
-        float scale = context().draw_surface_->backed_screen_->display_scale_factor;
-
-        if (!driver_handle_) {
-            current_scale_ = scale;
-            return;
-        }
-
-        if (current_scale_ == scale) {
-            return;
-        }
-
-        current_scale_ = scale;
-        for (auto &[key, image] : images_) {
-            if (key.second == 0) {
-                image.scale = scale;
-            }
-        }
-
-        drivers::texture_format internal_format_driver;
-        drivers::texture_format format_driver;
-        drivers::texture_data_type dtype;
-        drivers::channel_swizzles swizzles;
-
-        eka2l1::vec2 size_upscaled = size_ * current_scale_;
-
-        // In assumption no one actually use GL_BGRA as their FB base format (it's not allowed to anyway)
-        get_data_type_to_upload(internal_format_driver, format_driver, dtype, swizzles, internal_format_, 0, false);
-
-        if (texture_type_ == GLES_DRIVER_TEXTURE_TYPE_2D) {
-            context().cmd_builder_.recreate_texture(driver_handle_, 2, 0, internal_format_driver, internal_format_driver,
-                drivers::texture_data_type::ubyte, nullptr, 0, eka2l1::vec3(size_upscaled.x, size_upscaled.y, 0), 0,
-                context().unpack_alignment_);
-        } else {
-            for (std::uint32_t i = 0; i < 6; i++) {
-                context().cmd_builder_.recreate_texture(driver_handle_, 4 + i, 0, internal_format_driver, internal_format_driver,
-                    drivers::texture_data_type::ubyte, nullptr, 0, eka2l1::vec3(size_upscaled.x, size_upscaled.y, 0), 0,
-                    context().unpack_alignment_);
-            }
-        }
     }
 
     void gles_driver_texture::sync_parameters_with_driver() {
@@ -2627,10 +2592,7 @@ namespace eka2l1::dispatch {
 
     void gles_driver_texture::define_image(std::uint32_t target, std::int32_t level,
         const eka2l1::vec2 &size, std::uint32_t format, bool compressed) {
-        images_[{target, level}] = {size, format, compressed, 1.0f};
-        if (level == 0) {
-            current_scale_ = 1.0f;
-        }
+        images_[{target, level}] = {size, format, compressed};
     }
 
     void gles_driver_texture::set_mipmap_generated(const bool opt) {
@@ -2646,7 +2608,6 @@ namespace eka2l1::dispatch {
             for (int level = 1; size.x > 1 || size.y > 1; ++level) {
                 size = eka2l1::vec2(std::max(1, size.x / 2), std::max(1, size.y / 2));
                 define_image(key.first, level, size, base.format, base.compressed);
-                images_[{key.first, level}].scale = base.scale;
             }
         }
     }
@@ -2696,7 +2657,7 @@ namespace eka2l1::dispatch {
                 }
                 source_has_alpha = format == GL_RGBA_EMU;
                 source = fb->handle_value();
-                scale = ctx.draw_surface_->backed_screen_->display_scale_factor;
+                scale = 1.0f;
             }
         }
         if (needs_alpha && !source_has_alpha) {
@@ -2717,7 +2678,6 @@ namespace eka2l1::dispatch {
         eka2l1::rect source_rect(source_pos, size);
         eka2l1::rect dest_rect(offset, size);
         source_rect.scale(scale);
-        dest_rect.scale(info.scale);
         const auto dimension = cube_face ? target - GL_TEXTURE_CUBE_MAP_POSITIVE_X_EMU + 4 : 2;
         ctx.cmd_builder_.copy_framebuffer_to_texture(source, handle_value(), dimension, level, source_rect, dest_rect,
             info.format == GL_ALPHA_EMU || info.format == GL_LUMINANCE_ALPHA_EMU);
@@ -2799,6 +2759,15 @@ namespace eka2l1::dispatch {
         drivers::buffer_upload_hint upload_hint;
 
         switch (usage) {
+        case GL_STREAM_DRAW_EMU:
+            // ES 2.0 adds STREAM_DRAW. ES 1.x only accepts STATIC and DYNAMIC.
+            if (ctx->context_type() != EGL_GLES2_CONTEXT) {
+                controller.push_error(ctx, GL_INVALID_ENUM);
+                return;
+            }
+            upload_hint = static_cast<drivers::buffer_upload_hint>(drivers::buffer_upload_stream | drivers::buffer_upload_draw);
+            break;
+
         case GL_STATIC_DRAW_EMU:
             upload_hint = static_cast<drivers::buffer_upload_hint>(drivers::buffer_upload_static | drivers::buffer_upload_draw);
             break;

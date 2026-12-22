@@ -33,6 +33,7 @@
 #include <common/configure.h>
 #include <kernel/kernel.h>
 #include <kernel/svc.h>
+#include <kernel/timer_deadline.h>
 
 #include <loader/rom.h>
 
@@ -3051,12 +3052,10 @@ namespace eka2l1::epoc {
         CLOCK_POLL_TICK_COUNT
     };
 
-    static std::uint64_t read_guest_clock(kernel_system *kern, const clock_poll_source source, const std::uint64_t hz) {
-        const std::uint64_t now_us = kern->get_ntimer()->microseconds();
-        const std::uint64_t period_us = common::microsecs_per_sec / hz;
-
+    static std::uint64_t read_guest_clock(kernel_system *kern, const clock_poll_source source, const std::uint32_t hz) {
+        const auto sample = kernel::sample_counter(kern->get_ntimer()->microseconds(), hz);
         kernel::thread *thr = kern->crr_thread();
-        return thr ? thr->poll_clock(source, now_us, period_us) : (now_us / period_us);
+        return thr ? thr->poll_clock(source, sample.ticks, sample.until_next_us) : sample.ticks;
     }
 
     BRIDGE_FUNC(std::uint32_t, fast_counter) {

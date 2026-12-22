@@ -36,6 +36,7 @@ namespace eka2l1::drivers {
         AVIOContext *io_;
 
         std::uint8_t *custom_io_buffer_;
+        AVCodecParserContext *parser_; ///< Splits the ADTS stream of an AAC client, null for other formats.
         std::uint64_t timestamp_in_base_;
         std::vector<std::uint8_t> queued_data_;
 
@@ -48,6 +49,7 @@ namespace eka2l1::drivers {
         } state_;
 
     protected:
+        bool read_packet(AVPacket *packet);
         bool internal_decode_running_out() override;
 
     public:

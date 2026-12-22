@@ -149,7 +149,6 @@ namespace eka2l1::dispatch {
         std::uint32_t wrap_s_;
         std::uint32_t wrap_t_;
         float max_anisotrophy_;
-        float current_scale_;
 
         bool auto_regen_mipmap_;
         bool mipmap_gened_;
@@ -158,7 +157,6 @@ namespace eka2l1::dispatch {
             eka2l1::vec2 size;
             std::uint32_t format;
             bool compressed;
-            float scale;
         };
         std::map<std::pair<std::uint32_t, std::int32_t>, image_info> images_;
         eka2l1::vec2 size_;
@@ -255,7 +253,6 @@ namespace eka2l1::dispatch {
         void snapshot_state(kernel::state_archive &ar) override;
         bool finish_restore(drivers::graphics_driver *driver) override;
 
-        void try_upscale();
         void sync_parameters_with_driver();
         void set_min_filter(const std::uint32_t min_filter);
         void set_mag_filter(const std::uint32_t mag_filter);
@@ -379,6 +376,7 @@ namespace eka2l1::dispatch {
         std::stack<drivers::handle> &buffer_pools_;
         
         // Viewport
+        float draw_target_scale() const;
         eka2l1::rect viewport_bl_;
         eka2l1::rect scissor_bl_;
 

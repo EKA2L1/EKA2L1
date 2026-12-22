@@ -119,6 +119,10 @@ namespace eka2l1::arm {
         system_call_handler_func system_call_handler;
         handle_exception_func exception_handler;
 
+        // Optional: true when guest memory at this address never changes while translated code
+        // may depend on it. Translators may then fold PC-relative literal loads.
+        std::function<bool(std::uint32_t)> is_read_only;
+
         /**
          *  Stores register value and some pointer of the CPU.
         */

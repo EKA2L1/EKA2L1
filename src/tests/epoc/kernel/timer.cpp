@@ -25,6 +25,39 @@
 
 using namespace eka2l1::kernel;
 
+TEST_CASE("counter reads and spin wakeups follow the same tick grid", "[timer]") {
+    for (const auto hz : { 64u, 1000u, 32768u }) {
+        CAPTURE(hz);
+        for (std::uint64_t us = 0; us < 2000000; us += 43) {
+            const auto s = sample_counter(us, hz);
+            const auto next = us + s.until_next_us;
+            const auto tick = us * hz / 1000000;
+            if (s.ticks != tick || !s.until_next_us || (next - 1) * hz / 1000000 != tick || next * hz / 1000000 != tick + 1) {
+                CAPTURE(us, s.ticks, next, tick);
+                FAIL("incorrect counter boundary");
+            }
+        }
+    }
+    REQUIRE(sample_counter(30, 32768).ticks == 0);
+    REQUIRE(sample_counter(31, 32768).ticks == 1);
+    REQUIRE(sample_counter(1000000, 32768).ticks == 32768);
+    REQUIRE(sample_counter(131072000000ULL, 32768).ticks == 0x100000000ULL);
+    REQUIRE(sample_counter(1000000000000000ULL, 32768).ticks == 32768000000000ULL);
+}
+
+TEST_CASE("high accuracy timers deliver a pending deadline without a second event", "[timer]") {
+    eka2l1::common::event fired;
+    eka2l1::ntimer timing(1000000);
+    timing.set_realtime_level(eka2l1::realtime_level_high);
+    const int type = timing.register_event("one shot",
+        [&fired](std::uint64_t, int) { fired.set(); });
+    timing.reset();
+    timing.schedule_event(20000, type, 0);
+    const bool delivered = fired.wait_for(500000);
+    timing.stop();
+    REQUIRE(delivered);
+}
+
 // Symbian stimer.cpp fixes the nominal kernel tick at 15625 us. These fixtures
 // describe that grid, not the hardware's additional nanokernel rounding jitter.
 TEST_CASE("relative timers use the nominal global tick queue", "[timer]") {

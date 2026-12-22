@@ -80,6 +80,7 @@ namespace eka2l1::drivers {
 
         bool write(const std::uint8_t *data, const std::uint32_t data_size) override;
         bool claim_more_buffer_request() override;
+        void reserve_buffer_request() override;
 
         void volume(const std::uint32_t new_volume) override;
         bool set_properties(const std::uint32_t freq, const std::uint8_t channels) override;

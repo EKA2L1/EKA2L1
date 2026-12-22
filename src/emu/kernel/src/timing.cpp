@@ -122,7 +122,7 @@ namespace eka2l1 {
             while (!should_stop_ && !should_paused_) {
                 const std::optional<std::uint64_t> next_microseconds = advance();
 
-                if ((next_microseconds.has_value()) && (acc_level_ < realtime_level_high)) {
+                if (next_microseconds.has_value()) {
 #if EKA2L1_PLATFORM(ANDROID)
                     // Snail speed, let it sleep more.
                     constexpr std::uint64_t IGNORE_AND_GO_PASS_MICROSECS = 16;
@@ -130,8 +130,10 @@ namespace eka2l1 {
                     constexpr std::uint64_t IGNORE_AND_GO_PASS_MICROSECS = 32;
 #endif
 
-                    if (next_microseconds > IGNORE_AND_GO_PASS_MICROSECS) {
-                        new_event_evt_.wait_for(next_microseconds.value());
+                    if (*next_microseconds > IGNORE_AND_GO_PASS_MICROSECS) {
+                        // High accuracy wakes a little early and polls up to the deadline.
+                        const std::uint64_t margin = (acc_level_ == realtime_level_high) ? IGNORE_AND_GO_PASS_MICROSECS : 0;
+                        new_event_evt_.wait_for(*next_microseconds - margin);
                     }
                 } else {
                     new_event_evt_.wait();
@@ -180,7 +182,10 @@ namespace eka2l1 {
 
         // set_paused wakes the loop on resume
         if (!should_paused_ && !events_.empty()) {
-            return static_cast<std::uint64_t>(events_.back().event_time - global_timer);
+            // A callback can block on the kernel lock past the next deadline.
+            const std::uint64_t now = teletimer_->microseconds();
+            const std::uint64_t due = events_.back().event_time;
+            return (due > now) ? (due - now) : 0;
         }
 
         return std::nullopt;

@@ -107,7 +107,8 @@ namespace eka2l1::drivers {
         graphics_driver_backup_state, // Backup all possible state to a struct
         graphics_driver_restore_state, // Restore previously backup data
         graphics_driver_copy_framebuffer_to_texture,
-        graphics_driver_copy_objects
+        graphics_driver_copy_objects,
+        graphics_driver_finish
     };
 
     enum graphics_driver_extension {
@@ -125,6 +126,8 @@ namespace eka2l1::drivers {
 
     class graphics_driver : public driver {
         graphic_api api_;
+        std::mutex finish_mutex_;
+        int finish_status_ = 0;
 
     protected:
         display_hook disp_hook_;
@@ -187,6 +190,7 @@ namespace eka2l1::drivers {
          * \param cmd_list     Command list to submit.
          */
         virtual void submit_command_list(command_list &cmd_list) = 0;
+        void wait_for_draws();
 
         virtual void set_upscale_shader(const std::string &name) = 0;
         virtual std::string get_active_upscale_shader() const = 0;

@@ -312,6 +312,10 @@ namespace eka2l1 {
         std::vector<kernel_obj_unq_ptr> condvars_;
         std::vector<kernel_obj_unq_ptr> change_notifiers_;
         std::vector<kernel_obj_unq_ptr> libraries_;
+        std::uint64_t code_layout_generation_ = 1;
+        std::uint64_t code_ranges_generation_ = 0;
+        kernel::process *code_ranges_process_ = nullptr;
+        std::vector<std::pair<address, address>> code_ranges_;
         std::vector<kernel_obj_unq_ptr> codesegs_;
         std::vector<kernel_obj_unq_ptr> timers_;
         std::vector<kernel_obj_unq_ptr> message_queues_;
@@ -453,6 +457,12 @@ namespace eka2l1 {
         void call_process_switch_callbacks(arm::core *run_core, kernel::process *old, kernel::process *new_one);
         void run_codeseg_loaded_callback(const std::string &lib_name, kernel::process *attacher, codeseg_ptr target);
         void run_imb_range_callback(kernel::process *caller, address range_addr, const std::size_t range_size);
+
+        // True for text of a code segment loaded in the current process. Takes the kernel lock.
+        bool is_read_only_code(const address addr);
+        void code_layout_changed() {
+            ++code_layout_generation_;
+        }
         void run_uid_of_process_change_callback(kernel::process *aff, kernel::process_uid_type type);
         void call_process_exit_callbacks(kernel::process *pr);
         bool handle_guomen_process_run(kernel::process *guomen_process);

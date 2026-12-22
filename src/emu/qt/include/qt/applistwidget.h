@@ -28,9 +28,8 @@
 #include <QPushButton>
 
 #include <functional>
-#include <mutex>
-
-#include <common/sync.h>
+#include <atomic>
+#include <QFuture>
 
 namespace eka2l1 {
     class applist_server;
@@ -129,12 +128,12 @@ public:
     eka2l1::j2me::app_list *lister_j2me_;
 
     bool hide_system_apps_;
-    bool scanning_;
+    bool scanning_ = false;
+    bool reload_pending_ = false;
     bool loaded_[2];
 
-    bool should_dead_;
-    std::mutex exit_mutex_;
-    eka2l1::common::event scanning_done_evt_;
+    std::atomic<bool> should_dead_;
+    QFuture<void> scan_;
 
     eka2l1::config::state &conf_;
     applist_widget_item *context_j2me_item_;
@@ -163,7 +162,6 @@ private slots:
 signals:
     void app_launch(applist_widget_item *item);
     void device_change_request(int index);
-    void new_registeration_item_come(QListWidgetItem *item);
 
 public:
     explicit applist_widget(QWidget *parent, eka2l1::applist_server *lister, eka2l1::fbs_server *fbss, eka2l1::io_system *io,
