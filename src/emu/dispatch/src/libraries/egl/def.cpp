@@ -385,6 +385,21 @@ namespace eka2l1::dispatch {
         es1_shaderman_.set_graphics_driver(driver);
     }
 
+    void egl_controller::wait_gl(kernel::uid thread_id) {
+        auto *context = current_context(thread_id);
+        if (!context || !context->draw_surface_) {
+            return;
+        }
+
+        if (context->draw_surface_->pixmap_readback_) {
+            // Bitmap readback already submits and waits for the surface.
+            (*context->draw_surface_->pixmap_readback_)();
+        } else if (context->read_surface_ && context->context_type() != EGL_VG_CONTEXT && driver_) {
+            context->flush_to_driver(*this, driver_);
+            driver_->wait_for_draws();
+        }
+    }
+
     egl_context *egl_controller::current_context(kernel::uid thread_id) {
         auto ite = active_context_.find(thread_id);
         if (ite == active_context_.end()) {

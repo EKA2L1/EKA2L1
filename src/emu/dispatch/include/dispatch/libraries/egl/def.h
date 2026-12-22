@@ -604,6 +604,7 @@ namespace eka2l1::dispatch {
         float current_scale_;
         egl_context *bounded_context_;
         bool is_pbuffer_ = false;
+        bool wait_for_vsync_ = true;
         std::uint32_t texture_format_ = EGL_NO_TEXTURE_EMU;
         std::shared_ptr<std::function<void()>> pixmap_readback_;
         std::function<void()> pixmap_upload_;
@@ -611,6 +612,10 @@ namespace eka2l1::dispatch {
         explicit egl_surface(epoc::canvas_base *backed_window, epoc::screen *screen, eka2l1::vec2 dim,
             drivers::handle h, egl_config config);
         ~egl_surface();
+
+        void set_swap_interval(std::int32_t interval) {
+            wait_for_vsync_ = interval > 0;
+        }
 
         void scale_and_bind(egl_context *context, drivers::graphics_driver *drv);
         void scale(egl_context *context, drivers::graphics_driver *drv);
@@ -706,6 +711,7 @@ namespace eka2l1::dispatch {
         void remove_context(const egl_context_handle handle);
 
         egl_context *current_context(kernel::uid thread_id);
+        void wait_gl(kernel::uid thread_id);
         egl_context *get_context(const egl_context_handle handle);
 
         void push_error(kernel::uid thread_id, const std::uint32_t error);

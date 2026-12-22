@@ -46,6 +46,8 @@ namespace {
 
     public:
         std::map<drivers::handle, std::string> contents;
+        unsigned completions = 0;
+        std::size_t live_at_completion = 0;
         bool fail_copies = false;
         bool invalid_use = false;
 
@@ -118,6 +120,11 @@ namespace {
 
                     break;
                 }
+
+                case drivers::graphics_driver_finish:
+                    ++completions;
+                    live_at_completion = contents.size();
+                    break;
 
                 case drivers::graphics_driver_destroy_object:
                 case drivers::graphics_driver_destroy_bitmap:
@@ -230,6 +237,41 @@ namespace {
             return static_cast<T *>(context->namespace_->object_named(name));
         }
     };
+}
+
+TEST_CASE("EGL waits submit pending GLES commands before signalling completion", "[egl][gles2]") {
+    epoc::config::screen screen_config{};
+    screen_config.modes = {
+        { 0, 1, { 8, 8 }, 0, "", epoc::display_mode::color16mu, epoc::display_mode::color16mu }
+    };
+    epoc::screen screen(0, screen_config);
+    es2_rig rig;
+    auto &driver = rig.driver;
+    rig.controller.wait_gl(1);
+    REQUIRE(driver.completions == 0);
+
+    egl_surface_instance surface = std::make_unique<egl_surface>(nullptr, &screen, vec2{ 8, 8 }, 0, egl_config(0));
+    rig.context->draw_surface_ = rig.context->read_surface_ = surface.get();
+    rig.controller.add_managed_surface(surface);
+    rig.context->cmd_builder_.destroy(rig.make_handle("queued"));
+    rig.controller.wait_gl(2);
+    REQUIRE(driver.completions == 0);
+    REQUIRE(driver.contents.size() == 1);
+    rig.controller.wait_gl(1);
+    REQUIRE(driver.completions == 1);
+    REQUIRE(driver.live_at_completion == 0);
+    REQUIRE_FALSE(driver.invalid_use);
+
+    rig.context->flush_to_driver(rig.controller, &driver);
+    REQUIRE(driver.completions == 1);
+    rig.controller.wait_gl(1);
+    REQUIRE(driver.completions == 2);
+
+    bool read_back = false;
+    rig.context->draw_surface_->pixmap_readback_ = std::make_shared<std::function<void()>>([&]() { read_back = true; });
+    rig.controller.wait_gl(1);
+    REQUIRE(read_back);
+    REQUIRE(driver.completions == 2);
 }
 
 TEST_CASE("EGL snapshots bring back overwritten and deleted objects", "[egl_snapshot]") {
@@ -384,6 +426,26 @@ TEST_CASE("EGL snapshots rebuild programs from what they were linked with", "[eg
     }
 
     CHECK_FALSE(rig.driver.invalid_use);
+}
+
+TEST_CASE("EGL swap intervals are clamped per draw surface and restored", "[egl][egl_snapshot]") {
+    es2_rig rig;
+    egl_surface_instance owned = std::make_unique<egl_surface>(nullptr, nullptr, vec2{ 8, 8 }, 0, egl_config(0));
+    auto *surface = owned.get();
+    rig.controller.add_managed_surface(owned);
+    egl_surface other(nullptr, nullptr, vec2{ 8, 8 }, 0, egl_config(0));
+    REQUIRE(surface->wait_for_vsync_);
+    surface->set_swap_interval(-1);
+    CHECK_FALSE(surface->wait_for_vsync_);
+    surface->set_swap_interval(0);
+    CHECK_FALSE(surface->wait_for_vsync_);
+    CHECK(other.wait_for_vsync_);
+    auto snapshot = rig.controller.capture_snapshot();
+    REQUIRE(snapshot);
+    surface->set_swap_interval(2);
+    CHECK(surface->wait_for_vsync_);
+    REQUIRE(rig.controller.restore_snapshot(*snapshot));
+    CHECK_FALSE(surface->wait_for_vsync_);
 }
 
 TEST_CASE("EGL snapshots restore surface pixels", "[egl_snapshot]") {

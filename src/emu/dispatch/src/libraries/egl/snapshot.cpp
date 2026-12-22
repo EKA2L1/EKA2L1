@@ -247,7 +247,7 @@ namespace eka2l1::dispatch {
     }
 
     void egl_surface::snapshot_state(kernel::state_archive &ar) {
-        ar(config_, dimension_, associated_thread_uid_, dead_pending_, current_scale_, bounded_context_, texture_format_);
+        ar(config_, dimension_, associated_thread_uid_, dead_pending_, current_scale_, bounded_context_, texture_format_, wait_for_vsync_);
     }
 
     egl_snapshot::~egl_snapshot() {

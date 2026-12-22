@@ -711,7 +711,9 @@ namespace eka2l1::dispatch {
                     surface->backed_window_->content_changed(true);
                 }
             }
-            surface->backed_window_->try_update(sys->get_kernel_system()->crr_thread());
+            // Still publish the snapshot on the compositor's next boundary.
+            // Interval zero lets the client prepare its next frame in parallel.
+            surface->backed_window_->try_update(surface->wait_for_vsync_ ? sys->get_kernel_system()->crr_thread() : nullptr);
         }
 
         return EGL_TRUE;
@@ -783,16 +785,13 @@ namespace eka2l1::dispatch {
             return EGL_FALSE;
         }
 
-        // The interval is clamped to the config's [min, max] swap interval, which is always [1, 1].
+        crr->draw_surface_->set_swap_interval(interval);
         return EGL_TRUE;
     }
 
     BRIDGE_FUNC_LIBRARY(std::int32_t, egl_wait_gl_emu) {
-        auto *context = sys->get_dispatcher()->get_egl_controller().current_context(
+        sys->get_dispatcher()->get_egl_controller().wait_gl(
             sys->get_kernel_system()->crr_thread()->unique_id());
-        if (context && context->draw_surface_ && context->draw_surface_->pixmap_readback_) {
-            (*context->draw_surface_->pixmap_readback_)();
-        }
         return EGL_TRUE;
     }
     
@@ -881,6 +880,9 @@ namespace eka2l1::dispatch {
             break;
 
         case EGL_MIN_SWAP_INTERVAL_EMU:
+            *value = 0;
+            break;
+
         case EGL_MAX_SWAP_INTERVAL_EMU:
             *value = 1;
             break;

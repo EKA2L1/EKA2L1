@@ -24,6 +24,20 @@
 #include <common/platform.h>
 
 namespace eka2l1::drivers {
+    void graphics_driver::wait_for_draws() {
+        // The graphics thread can outlive a wait cancelled by shutdown, so the status is a member.
+        std::lock_guard<std::mutex> guard(finish_mutex_);
+        if (aborted()) {
+            return;
+        }
+
+        command_list list(1, 1);
+        finish_status_ = -100;
+        *list.retrieve_next() = command(graphics_driver_finish, &finish_status_);
+        submit_command_list(list);
+        wait_for(&finish_status_);
+    }
+
     graphics_driver_ptr create_graphics_driver(const graphic_api api, const window_system_info &info) {
         switch (api) {
         case graphic_api::opengl: {

@@ -1912,6 +1912,11 @@ namespace eka2l1::drivers {
 
     void ogl_graphics_driver::dispatch(command &cmd) {
         switch (cmd.opcode_) {
+        case graphics_driver_finish:
+            glFinish();
+            finish(cmd.status_, 0);
+            break;
+
         case graphics_driver_draw_bitmap: {
             draw_bitmap(cmd);
             break;
