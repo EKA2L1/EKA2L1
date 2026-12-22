@@ -88,7 +88,7 @@ namespace eka2l1 {
         std::condition_variable callback_done_;
 
         common::high_resolution_timer_period_guard res_guard_;
-        realtime_level acc_level_;
+        std::atomic<realtime_level> acc_level_;
 
     protected:
         void loop();

@@ -45,6 +45,11 @@ TEST_CASE("timeslices preserve strict priority and rotate equal-priority threads
     scheduler->reschedule();
     REQUIRE(scheduler->current_thread() == high);
 
+    SECTION("a thread has no CPU time before its first dispatch") {
+        REQUIRE(low->get_real_active_time() == 0);
+        REQUIRE(low->get_real_time_active_begin() == 0);
+    }
+
     SECTION("an expired high-priority thread keeps running ahead of lower priorities") {
         for (int i = 0; i < 3; ++i) {
             high->add_ticks(high->get_remaining_screenticks());
