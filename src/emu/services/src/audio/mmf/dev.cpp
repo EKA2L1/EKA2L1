@@ -576,7 +576,7 @@ namespace eka2l1 {
 
         epoc::mmf_state state_wanted = static_cast<epoc::mmf_state>(state_settings->state_);
         if ((state_wanted != epoc::mmf_state_playing) && (state_wanted != epoc::mmf_state_tone_playing)
-            && (state_wanted != epoc::mmf_state_playing_recording)) {
+            && (state_wanted != epoc::mmf_state_recording) && (state_wanted != epoc::mmf_state_playing_recording)) {
             ctx->complete(epoc::error_not_supported);
             return;
         }
@@ -633,7 +633,7 @@ namespace eka2l1 {
 
         epoc::mmf_state state_wanted = static_cast<epoc::mmf_state>(state_settings->state_);
         if ((state_wanted != epoc::mmf_state_playing) && (state_wanted != epoc::mmf_state_tone_playing)
-            && (state_wanted != epoc::mmf_state_playing_recording)) {
+            && (state_wanted != epoc::mmf_state_recording) && (state_wanted != epoc::mmf_state_playing_recording)) {
             ctx->complete(epoc::error_not_supported);
             return;
         }
