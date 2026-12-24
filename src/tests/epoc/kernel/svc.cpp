@@ -40,3 +40,17 @@ TEST_CASE("library_memory_info_uses_the_sdk_slow_exec_numbers", "[kernel_svc]") 
     REQUIRE(epoc::svc_register_funcs_v94.at(0x60).name == "library_get_memory_info");
     REQUIRE(epoc::svc_register_funcs_v10.at(0x60).name == "library_get_memory_info");
 }
+
+TEST_CASE("after_and_after_high_res_use_separate_svc_handlers", "[kernel_svc]") {
+    REQUIRE(epoc::svc_register_funcs_v93.at(0x40).name == "after");
+    REQUIRE(epoc::svc_register_funcs_v93.at(0x85).name == "after_high_res");
+    REQUIRE(epoc::svc_register_funcs_v94.at(0x40).name == "after");
+    REQUIRE(epoc::svc_register_funcs_v94.at(0x86).name == "after_high_res");
+    REQUIRE(epoc::svc_register_funcs_v10.at(0x3F).name == "after");
+    REQUIRE(epoc::svc_register_funcs_v10.at(0x87).name == "after_high_res");
+    REQUIRE(epoc::svc_register_funcs_v10_belle_fp2.at(0x41).name == "after");
+    REQUIRE(epoc::svc_register_funcs_v10_belle_fp2.at(0x89).name == "after_high_res");
+    REQUIRE(epoc::svc_register_funcs_v6.at(0xC0005E).name == "after");
+    REQUIRE(epoc::svc_register_funcs_v80.at(0xC0005E).name == "after");
+    REQUIRE(epoc::svc_register_funcs_v81a.at(0xC0005E).name == "after");
+}
