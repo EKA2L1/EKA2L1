@@ -219,6 +219,7 @@ namespace eka2l1::epoc {
     }
 
     void screen::reset_framebuffer_tracking() {
+        mapped_frame = mapped_frame_state::hidden;
         dsa_disp_mode = dsa_disp_mode_initial;
         if (!screen_buffer_chunk) {
             return;
@@ -355,6 +356,10 @@ namespace eka2l1::epoc {
         builder.set_texture_filter(dsa_texture, false, filter);
 
         auto draw_area = [&](const eka2l1::rect &source_rect) {
+            if (direct_framebuffer_mapped && (active_dsa_count_ == 0)) {
+                mapped_frame = mapped_frame_state::visible;
+            }
+
             eka2l1::rect dest_rect = source_rect;
             if (rotation_draw != 0.0f) {
                 dest_rect.top = screen_size - source_rect.top;
@@ -492,6 +497,10 @@ namespace eka2l1::epoc {
         // just not really worth the time, since GPU draws so fast. Symbian code still has it though.
         window_drawer_walker adrawwalker(builder);
         root->walk_tree_back_to_front(&adrawwalker);
+
+        if ((mapped_frame == mapped_frame_state::visible) && (full_redraw || adrawwalker.total_redrawed_)) {
+            mapped_frame = mapped_frame_state::hidden;
+        }
 
         if (adrawwalker.bitmap_cache_) {
             adrawwalker.bitmap_cache_->flush_retired(builder);
@@ -1097,7 +1106,12 @@ namespace eka2l1::epoc {
     void screen::snapshot_state(kernel::state_archive &ar) {
         ar(disp_mode, dsa_disp_mode, dsa_disp_mode_initial, framebuffer_depth, crr_mode, physical_mode, focus,
             default_owning_group, pointer_areas_, pointer_cursor_pos_, min_row_pixels_, active_dsa_count_,
-            direct_framebuffer_mapped, direct_framebuffer, server_redraw_region_);
+            direct_framebuffer_mapped, direct_framebuffer, mapped_frame, server_redraw_region_);
+
+        // A client writing panel memory without DSA may leave a static frame there indefinitely.
+        if (ar.loading() && (mapped_frame == mapped_frame_state::visible)) {
+            mapped_frame = mapped_frame_state::restore_pending;
+        }
 
         // The rest of the flags are the user's settings
         static constexpr std::uint32_t GUEST_FLAGS = FLAG_NEED_RECALC_VISIBLE | FLAG_AUTO_CLEAR_BACKGROUND

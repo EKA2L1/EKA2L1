@@ -220,12 +220,13 @@ namespace eka2l1::epoc {
                 scr->redraw(driver);
             }
 
-            // A full redraw clears what clients drew straight to the screen, which no redraw store holds
-            if (full_redraw && ((scr->active_dsa_count_ > 0) || scr->direct_framebuffer_mapped)) {
-                const bool dsa = scr->active_dsa_count_ > 0;
+            // A mapping can outlive the window. Only active DSA regions survive a normal redraw.
+            if (full_redraw && (scr->active_dsa_count_ > 0)) {
                 const eka2l1::rect whole(eka2l1::vec2(0, 0), scr->current_mode().size);
-                scr->direct_framebuffer.invalidate();
-                scr->present_framebuffer(driver, kern_, dsa ? &whole : nullptr, dsa ? 1 : 0);
+                scr->present_framebuffer(driver, kern_, &whole, 1);
+            } else if (scr->mapped_frame == screen::mapped_frame_state::restore_pending) {
+                scr->mapped_frame = screen::mapped_frame_state::hidden;
+                scr->present_framebuffer(driver, kern_);
             }
 
             kern_->unlock();

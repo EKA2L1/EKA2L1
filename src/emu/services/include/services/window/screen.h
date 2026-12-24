@@ -139,6 +139,13 @@ namespace eka2l1::epoc {
         bool direct_framebuffer_mapped = false;
         framebuffer_observer direct_framebuffer;
 
+        enum class mapped_frame_state {
+            hidden,
+            visible,
+            restore_pending
+        };
+        mapped_frame_state mapped_frame = mapped_frame_state::hidden;
+
         enum {
             FLAG_NEED_RECALC_VISIBLE = 1 << 0,
             FLAG_ORIENTATION_LOCK = 1 << 1,

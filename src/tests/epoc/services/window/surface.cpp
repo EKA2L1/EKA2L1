@@ -9,20 +9,29 @@
  */
 
 #include <catch2/catch.hpp>
+#include <config/app_settings.h>
+#include <config/config.h>
 #include <dispatch/dispatcher.h>
 #include <drivers/graphics/graphics.h>
+#include <kernel/chunk.h>
+#include <kernel/kernel.h>
+#include <kernel/state_archive.h>
 #include <kernel/timing.h>
+#include <mem/mem.h>
 #include <services/window/surface.h>
 #include <services/window/bitmap_cache.h>
 #include <services/window/classes/gstore.h>
 #include <services/window/classes/winbase.h>
+#include <services/window/scheduler.h>
 #include <services/window/screen.h>
 #include <services/fbs/bitmap.h>
+#include <system/epoc.h>
 
 #include <algorithm>
 #include <cmath>
 #include <limits>
 #include <map>
+#include <mutex>
 #include <thread>
 
 using namespace eka2l1;
@@ -221,6 +230,86 @@ TEST_CASE("Screen modes change before graphics is available", "[screen_mode]") {
     CHECK(screen.crr_mode == 1);
     screen.deinit(&driver);
     CHECK_FALSE(driver.invalid_use);
+}
+
+TEST_CASE("Full redraws respect the current framebuffer client", "[screen_mode][framebuffer]") {
+    config::state config;
+    config.cpu_backend = "dyncom";
+    config.cpu_load_save = false;
+    config::app_settings settings(&config);
+    memory_system memory(nullptr, &config, mem::mem_model_type::multiple, false);
+    system_create_components components;
+    components.conf_ = &config;
+    components.settings_ = &settings;
+    eka2l1::system sys(components);
+    sys.startup();
+    auto *kernel = sys.get_kernel_system();
+    kernel->get_ntimer()->stop();
+    kernel->install_memory(&memory);
+
+    surface_driver driver;
+    epoc::config::screen screen_config{};
+    screen_config.modes = {
+        { 0, 1, { 3, 4 }, 0, "", epoc::display_mode::color16mu, epoc::display_mode::color16mu },
+        { 90, 2, { 4, 3 }, 0, "", epoc::display_mode::color16mu, epoc::display_mode::color16mu }
+    };
+    epoc::screen screen(0, screen_config);
+    screen.screen_buffer_chunk = kernel->create<kernel::chunk>(&memory, nullptr, "ScreenBuffer", 0,
+        0x1000, 0x1000, prot_read_write, kernel::chunk_type::normal, kernel::chunk_access::kernel_mapping,
+        kernel::chunk_attrib::none);
+    REQUIRE(screen.screen_buffer_chunk);
+    screen.set_screen_mode(nullptr, &driver, 1);
+    screen.mark_direct_framebuffer_mapped();
+
+    epoc::animation_scheduler scheduler(kernel, kernel->get_ntimer(), 1);
+    const auto redraw = [&] {
+        screen.flags_ |= epoc::screen::FLAG_SERVER_REDRAW_PENDING;
+        scheduler.schedule(&driver, &screen, 0);
+        scheduler.invoke_due_animation(&driver, screen.number);
+        CHECK_FALSE(screen.flags_ & epoc::screen::FLAG_SERVER_REDRAW_PENDING);
+    };
+    const auto load = [&](kernel::state_archive &state) {
+        state.start_loading();
+        screen.snapshot_state(state);
+        redraw();
+    };
+
+    SECTION("a mapping survives cancellation but cannot overwrite the next window") {
+        screen.ref_dsa_usage();
+        screen.screen_buffer_ptr()[0] ^= 0xff;
+        REQUIRE(screen.update_direct_framebuffer(epoc::framebuffer_update_source::draw_device));
+        screen.deref_dsa_usage();
+        const bool restore_portrait = GENERATE(false, true);
+        if (restore_portrait) {
+            screen.set_screen_mode(nullptr, &driver, 0);
+        }
+        redraw();
+        kernel::state_archive launcher;
+        screen.snapshot_state(launcher);
+        load(launcher);
+        CHECK(driver.uploads == 0);
+    }
+
+    SECTION("a static mapped frame survives a state load until the server repaints") {
+        screen.screen_buffer_ptr()[0] ^= 0xff;
+        REQUIRE(screen.update_direct_framebuffer(epoc::framebuffer_update_source::raw));
+        {
+            const std::lock_guard<kernel_system> guard(*kernel);
+            screen.present_framebuffer(&driver, kernel);
+        }
+        const auto saved = driver.images.at(screen.screen_texture);
+        REQUIRE_FALSE(saved.empty());
+        kernel::state_archive game;
+        screen.snapshot_state(game);
+        redraw();
+        CHECK(driver.uploads == 1);
+        driver.images.at(screen.screen_texture).clear();
+        load(game);
+        CHECK(driver.images.at(screen.screen_texture) == saved);
+        redraw();
+        CHECK(driver.uploads == 2);
+    }
+    screen.deinit(&driver);
 }
 
 TEST_CASE("Same-size screen modes switch color depth and discard the old DSA texture", "[screen_mode]") {
