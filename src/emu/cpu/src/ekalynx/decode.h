@@ -260,9 +260,17 @@ namespace eka2l1::arm::ekalynx {
 #define EKALYNX_ARM_BLOCK_CODE(X, name, ...) X(name)
 #define EKALYNX_ARM_CODES(X) \
     X(other) \
+    X(cond_check) \
     X(add_i) \
     X(add_lsl) \
+    X(add_lsr) \
+    X(add_asr) \
+    X(adds_i) \
+    X(adds_r) \
     X(sub_i) \
+    X(subs_r) \
+    X(rsb_i) \
+    X(rsb_lsl) \
     X(mul) \
     X(mla) \
     X(smull) \
@@ -272,16 +280,26 @@ namespace eka2l1::arm::ekalynx {
     X(mov_i) \
     X(mov_lsl) \
     X(mov_lsr) \
+    X(mov_lsr_s) \
+    X(mov_lsr_r) \
     X(mov_asr) \
+    X(mov_asr_r) \
     X(cmp_r) \
     X(cmp_i) \
+    X(cmn_i) \
+    X(cmp_lsl) \
+    X(cmp_asr) \
     X(branch) \
     X(ldr) \
+    X(ldr_lit) \
     X(str) \
     X(ldrb) \
+    X(ldrb_index) \
+    X(ldrsb_index) \
     X(strb) \
     X(ldrh) \
     X(ldrsh) \
+    X(ldrsh_index) \
     X(strh) \
     X(ldr_index) \
     X(str_index) \
@@ -297,9 +315,20 @@ namespace eka2l1::arm::ekalynx {
     X(ldr_pc_literal) \
     X(ldr_pc_table) \
     X(and_i) \
+    X(and_lsl) \
+    X(and_lsr) \
+    X(orr_i) \
+    X(orr_lsr) \
+    X(eor_i) \
+    X(eor_lsl) \
     X(tst_i) \
+    X(tst_r) \
     X(ands_i) \
     X(cmp_branch) \
+    X(cmp_i_branch) \
+    X(subs_i_branch) \
+    X(tst_i_branch) \
+    X(lsrs_branch) \
     X(str_pair) \
     X(vmov_from) \
     X(vmov_to) \
@@ -326,12 +355,27 @@ namespace eka2l1::arm::ekalynx {
         EKALYNX_ARM_CODES(EKALYNX_ARM_CODE_ENUM)
 #undef EKALYNX_ARM_CODE_ENUM
     };
-    struct alignas(16) arm_op {
+#if defined(__GNUC__)
+    struct alignas(32) arm_op {
+        const void* handler {};
+        const void* real_handler {};
+        std::uint32_t value {};
+        std::uint32_t aux {};
         arm_code code {};
         opcode generic {};
         std::uint8_t d {}, a {}, b {}, shift {}, flags {}, cond {};
-        std::uint32_t value {};
     };
+    static_assert(sizeof(arm_op) == 32);
+#else
+    struct arm_op {
+        arm_code code {};
+        arm_code real_code {};
+        opcode generic {};
+        std::uint8_t d {}, a {}, b {}, shift {}, flags {}, cond {};
+        std::uint32_t value {};
+        std::uint32_t aux {};
+    };
+#endif
     inline arm_op specialize_arm(instruction ins) {
         const auto bits = ins.bits;
         arm_op op;
@@ -406,6 +450,26 @@ namespace eka2l1::arm::ekalynx {
             op.value = 2 + (static_cast<std::int32_t>(bits << 8) >> 8);
             return op;
         }
+        if (ins.op == opcode::data && ins.condition != 15 && !(bits & (1u << 20)) && (bits & (1u << 25))
+            && op.a == 15 && op.d == 15) {
+            const unsigned kind = (bits >> 21) & 15;
+            const auto imm = std::rotr(bits & 255u, static_cast<int>((bits >> 7) & 30));
+            if (kind == 4) {
+                op.code = arm_code::branch;
+                op.value = static_cast<std::uint32_t>(static_cast<std::int32_t>((8u + imm) & ~3u) >> 2);
+                return op;
+            }
+            if (kind == 2) {
+                op.code = arm_code::branch;
+                op.value = static_cast<std::uint32_t>(static_cast<std::int32_t>((8u - imm) & ~3u) >> 2);
+                return op;
+            }
+        }
+        if ((bits & 0x0f7f0000) == 0x051f0000 && ins.condition != 15 && op.d != 15) {
+            op.code = arm_code::ldr_lit;
+            op.value = bits & (1u << 23) ? 8u + (bits & 4095u) : 8u - (bits & 4095u);
+            return op;
+        }
         if (ins.condition == 15 || op.a == 15 || op.d == 15)
             return op;
         const bool load = bits & (1 << 20);
@@ -427,6 +491,14 @@ namespace eka2l1::arm::ekalynx {
             op.code = load ? arm_code::ldrh_index : arm_code::strh_index;
             return op;
         }
+        if (ins.op == opcode::half && load && (bits & 0x01E00F60) == 0x01800060 && op.b != 15) {
+            op.code = arm_code::ldrsh_index;
+            return op;
+        }
+        if (ins.op == opcode::half && load && (bits & 0x01E00F60) == 0x01800040 && op.b != 15) {
+            op.code = arm_code::ldrsb_index;
+            return op;
+        }
         if (ins.op == opcode::half && (bits & (1u << 22)) && !(bits & (1u << 21))) {
             const bool post = !(bits & (1u << 24));
             const auto kind = (bits >> 5) & 3;
@@ -441,40 +513,91 @@ namespace eka2l1::arm::ekalynx {
         if (ins.op == opcode::data) {
             const unsigned kind = (bits >> 21) & 15;
             const bool imm = bits & (1 << 25);
-            if (!imm && op.b != 15 && !(bits & 16) && op.shift) {
+            if (!imm && op.b != 15) {
                 const auto shift_type = (bits >> 5) & 3;
-                if (!load && kind == 13 && (shift_type == 1 || shift_type == 2)) {
-                    op.code = shift_type == 1 ? arm_code::mov_lsr : arm_code::mov_asr;
+                if ((bits & 0x90) == 0x10) {
+                    const auto rs = (bits >> 8) & 15;
+                    if (!load && kind == 13 && rs != 15 && (shift_type == 1 || shift_type == 2)) {
+                        op.code = shift_type == 1 ? arm_code::mov_lsr_r : arm_code::mov_asr_r;
+                        op.a = static_cast<std::uint8_t>(rs);
+                    }
                     return op;
                 }
-                if (load && kind == 3 && shift_type == 1) {
-                    op.code = arm_code::rsbs_lsr;
+                if (bits & 16)
                     return op;
+                if (shift_type == 0) {
+                    if (!load) {
+                        switch (kind) {
+                        case 0: op.code = arm_code::and_lsl; break;
+                        case 1: op.code = arm_code::eor_lsl; break;
+                        case 2: op.code = arm_code::sub_lsl; break;
+                        case 3: op.code = arm_code::rsb_lsl; break;
+                        case 4: op.code = arm_code::add_lsl; break;
+                        case 5: if (!op.shift) op.code = arm_code::adc_r; break;
+                        case 12: op.code = arm_code::orr_lsl; break;
+                        case 13: op.code = arm_code::mov_lsl; break;
+                        default: break;
+                        }
+                    } else {
+                        if (kind == 10)
+                            op.code = op.shift ? arm_code::cmp_lsl : arm_code::cmp_r;
+                        else if (kind == 8 && !op.shift)
+                            op.code = arm_code::tst_r;
+                        else if (kind == 4 && !op.shift)
+                            op.code = arm_code::adds_r;
+                        else if (kind == 2 && !op.shift)
+                            op.code = arm_code::subs_r;
+                    }
+                } else if (shift_type == 1 && op.shift) {
+                    if (!load) {
+                        switch (kind) {
+                        case 0: op.code = arm_code::and_lsr; break;
+                        case 4: op.code = arm_code::add_lsr; break;
+                        case 12: op.code = arm_code::orr_lsr; break;
+                        case 13: op.code = arm_code::mov_lsr; break;
+                        default: break;
+                        }
+                    } else if (kind == 13) {
+                        op.code = arm_code::mov_lsr_s;
+                    } else if (kind == 3) {
+                        op.code = arm_code::rsbs_lsr;
+                    }
+                } else if (shift_type == 2 && op.shift) {
+                    if (!load) {
+                        if (kind == 4) op.code = arm_code::add_asr;
+                        else if (kind == 13) op.code = arm_code::mov_asr;
+                    } else if (kind == 10) {
+                        op.code = arm_code::cmp_asr;
+                    }
                 }
-            }
-            if (!imm && ((bits & 0x70) || op.b == 15))
                 return op;
-            if (kind == 10 && (imm || !op.shift))
-                op.code = imm ? arm_code::cmp_i : arm_code::cmp_r;
-            else if (imm && (kind == 0 || (kind == 8 && load))) {
-                op.code = kind == 8 ? arm_code::tst_i : load ? arm_code::ands_i : arm_code::and_i;
-                op.flags = (bits >> 8) & 15;
-            } else if (!load && kind == 4)
-                op.code = imm ? arm_code::add_i : arm_code::add_lsl;
-            else if (!load && kind == 2)
-                op.code = imm ? arm_code::sub_i : arm_code::sub_lsl;
-            else if (!load && kind == 5 && !imm && !op.shift)
-                op.code = arm_code::adc_r;
-            else if (!load && kind == 13)
-                op.code = imm ? arm_code::mov_i : arm_code::mov_lsl;
-            else if (!load && kind == 12 && !imm)
-                op.code = arm_code::orr_lsl;
-            else if (load && kind == 2 && imm)
-                op.code = arm_code::subs_i;
+            }
+            if (!imm)
+                return op;
             op.value = std::rotr(bits & 255u, static_cast<int>((bits >> 7) & 30));
-            if (!load && imm && (kind == 14 || kind == 15)) {
-                op.code = kind == 14 ? arm_code::and_i : arm_code::mov_i;
-                op.value = ~op.value;
+            if (!load) {
+                switch (kind) {
+                case 0: op.code = arm_code::and_i; break;
+                case 1: op.code = arm_code::eor_i; break;
+                case 2: op.code = arm_code::sub_i; break;
+                case 3: op.code = arm_code::rsb_i; break;
+                case 4: op.code = arm_code::add_i; break;
+                case 12: op.code = arm_code::orr_i; break;
+                case 13: op.code = arm_code::mov_i; break;
+                case 14: op.code = arm_code::and_i; op.value = ~op.value; break;
+                case 15: op.code = arm_code::mov_i; op.value = ~op.value; break;
+                default: break;
+                }
+            } else {
+                switch (kind) {
+                case 0: op.code = arm_code::ands_i; op.flags = (bits >> 8) & 15; break;
+                case 2: op.code = arm_code::subs_i; break;
+                case 4: op.code = arm_code::adds_i; break;
+                case 8: op.code = arm_code::tst_i; op.flags = (bits >> 8) & 15; break;
+                case 10: op.code = arm_code::cmp_i; break;
+                case 11: op.code = arm_code::cmn_i; break;
+                default: break;
+                }
             }
         } else if (ins.op == opcode::multiple && (!(bits & (1u << 21)) || !(bits & (1u << op.a)))) {
             op.code = load ? arm_code::ldm : arm_code::stm;
@@ -497,6 +620,10 @@ namespace eka2l1::arm::ekalynx {
             else if (!imm && pre && up && !byte && !(bits & 0x70) && op.b != 15 && (!wb || op.a != op.d)) {
                 op.code = load ? arm_code::ldr_index : arm_code::str_index;
                 op.flags = wb;
+            } else if (!imm && pre && up && byte && load && !(bits & 16) && ((bits >> 5) & 3) != 3
+                && op.b != 15 && (!wb || op.a != op.d)) {
+                op.code = arm_code::ldrb_index;
+                op.flags = static_cast<std::uint8_t>(((bits >> 5) & 3) | (wb ? 4u : 0u));
             }
         }
         return op;
@@ -541,11 +668,38 @@ namespace eka2l1::arm::ekalynx {
     inline void fuse_arm(arm_op& first, const arm_op& second) {
         if (first.cond != 14)
             return;
-        if (first.code == arm_code::cmp_r && second.code == arm_code::branch && second.cond < 14) {
-            first.code = arm_code::cmp_branch;
-            first.value = second.value;
-            first.flags = second.cond;
-        } else if (first.code == arm_code::ldr && second.code == arm_code::ldr && second.cond == 14) {
+        if (second.code == arm_code::branch && second.cond < 14) {
+            switch (first.code) {
+            case arm_code::cmp_r:
+                first.code = arm_code::cmp_branch;
+                first.aux = second.value;
+                first.flags = second.cond;
+                return;
+            case arm_code::cmp_i:
+                first.code = arm_code::cmp_i_branch;
+                first.aux = second.value;
+                first.flags = second.cond;
+                return;
+            case arm_code::subs_i:
+                first.code = arm_code::subs_i_branch;
+                first.aux = second.value;
+                first.flags = second.cond;
+                return;
+            case arm_code::tst_i:
+                first.code = arm_code::tst_i_branch;
+                first.aux = second.value;
+                first.flags = static_cast<std::uint8_t>((first.flags ? 0x80u : 0u) | second.cond);
+                return;
+            case arm_code::mov_lsr_s:
+                first.code = arm_code::lsrs_branch;
+                first.aux = second.value;
+                first.flags = second.cond;
+                return;
+            default:
+                break;
+            }
+        }
+        if (first.code == arm_code::ldr && second.code == arm_code::ldr && second.cond == 14) {
             first.code = arm_code::ldr_pair;
         } else if (first.code == arm_code::str_index && first.flags && second.code == arm_code::str && second.cond == 14
             && second.value == 4 && first.a == second.a && second.d != first.a) {

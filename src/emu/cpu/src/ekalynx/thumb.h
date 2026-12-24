@@ -7,74 +7,78 @@
 #include <cpu/dyncom/arm_dyncom_thumb.h>
 
 namespace eka2l1::arm::ekalynx::thumb {
+#define EKALYNX_THUMB_CODES(X) \
+    X(other) \
+    X(lsl) \
+    X(lsr) \
+    X(asr) \
+    X(add) \
+    X(sub) \
+    X(add_i) \
+    X(sub_i) \
+    X(mov_i) \
+    X(cmp_i) \
+    X(bit_and) \
+    X(bit_xor) \
+    X(lsl_r) \
+    X(lsr_r) \
+    X(asr_r) \
+    X(adc) \
+    X(sbc) \
+    X(ror) \
+    X(tst) \
+    X(neg) \
+    X(cmp) \
+    X(cmn) \
+    X(bit_or) \
+    X(mul) \
+    X(bic) \
+    X(mvn) \
+    X(mov) \
+    X(add_high) \
+    X(cmp_high) \
+    X(adr) \
+    X(sp_add) \
+    X(sp_sub) \
+    X(ldr_pc) \
+    X(str) \
+    X(ldr) \
+    X(strb) \
+    X(ldrb) \
+    X(strh) \
+    X(ldrh) \
+    X(str_r) \
+    X(strh_r) \
+    X(strb_r) \
+    X(ldrsb_r) \
+    X(ldr_r) \
+    X(ldrh_r) \
+    X(ldrb_r) \
+    X(ldrsh_r) \
+    X(branch) \
+    X(branch_cond) \
+    X(call_hi) \
+    X(call_lo) \
+    X(multi_store) \
+    X(multi_load) \
+    X(cmp_branch) \
+    X(mov_lsl) \
+    X(exchange) \
+    X(call_exchange) \
+    X(call_arm) \
+    X(load_move) \
+    X(load_pair) \
+    X(shift_load_half) \
+    X(store_add) \
+    X(push_range) \
+    X(pop_range) \
+    X(call_pair) \
+    X(call_arm_pair) \
+    X(hint)
     enum class code : std::uint8_t {
-        other,
-        lsl,
-        lsr,
-        asr,
-        add,
-        sub,
-        add_i,
-        sub_i,
-        mov_i,
-        cmp_i,
-        bit_and,
-        bit_xor,
-        lsl_r,
-        lsr_r,
-        asr_r,
-        adc,
-        sbc,
-        ror,
-        tst,
-        neg,
-        cmp,
-        cmn,
-        bit_or,
-        mul,
-        bic,
-        mvn,
-        mov,
-        add_high,
-        cmp_high,
-        adr,
-        sp_add,
-        sp_sub,
-        ldr_pc,
-        str,
-        ldr,
-        strb,
-        ldrb,
-        strh,
-        ldrh,
-        str_r,
-        strh_r,
-        strb_r,
-        ldrsb_r,
-        ldr_r,
-        ldrh_r,
-        ldrb_r,
-        ldrsh_r,
-        branch,
-        branch_cond,
-        call_hi,
-        call_lo,
-        multi_store,
-        multi_load,
-        cmp_branch,
-        mov_lsl,
-        exchange,
-        call_exchange,
-        call_arm,
-        load_move,
-        load_pair,
-        shift_load_half,
-        store_add,
-        push_range,
-        pop_range,
-        call_pair,
-        call_arm_pair,
-        hint
+#define EKALYNX_THUMB_CODE_ENUM(name) name,
+        EKALYNX_THUMB_CODES(EKALYNX_THUMB_CODE_ENUM)
+#undef EKALYNX_THUMB_CODE_ENUM
     };
 
     struct op {

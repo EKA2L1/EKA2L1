@@ -3225,6 +3225,109 @@ int main(int argc, char **argv) {
                     ++failures;
             }
         }
+        // Exercise newly specialized ARM ALU, literal load, indexed byte/signed loads,
+        // PC-relative ADD/SUB branch folding, and fused compare/test/shift + branch paths.
+        {
+            program spec;
+            spec.init[0] = 0x89abcdefu;
+            spec.init[1] = 0x00000003u;
+            spec.init[2] = 0xfedcba98u;
+            spec.init[3] = 0x00000020u;
+            spec.init[4] = PROG_DATA_PTR + 16;
+            spec.init[5] = 0x80000000u;
+            spec.init[6] = 0x000000ffu;
+            spec.init[7] = 0x00000004u;
+            for (auto bits : {
+                     0xe0008422u, // and r8, r0, r2, lsr #8
+                     0xe0009182u, // and r9, r0, r2, lsl #3
+                     0xe180a422u, // orr r10, r0, r2, lsr #8
+                     0xe380b055u, // orr r11, r0, #0x55
+                     0xe220c0aau, // eor r12, r0, #0xaa
+                     0xe021e102u, // eor lr, r1, r2, lsl #2
+                     0xe2618c01u, // rsb r8, r1, #0x100
+                     0xe0619102u, // rsb r9, r1, r2, lsl #2
+                     0xe088a220u, // add r10, r8, r0, lsr #4
+                     0xe08ab242u, // add r11, r10, r2, asr #4
+                     0xe1a0c330u, // lsr r12, r0, r3 (shift 32 -> 0)
+                     0xe1a0e352u, // asr lr, r2, r3 (shift 32 -> sign)
+                     0xe1a0c130u, // lsr r12, r0, r1 (shift 3)
+                     0xe1a0e152u, // asr lr, r2, r1 (shift 3)
+                     0xe3750102u, // cmn r5, #0x80000000
+                     0xe1520181u, // cmp r2, r1, lsl #3
+                     0xe1500242u, // cmp r0, r2, asr #4
+                     0xe1100006u, // tst r0, r6
+                     0xe2958102u, // adds r8, r5, #0x80000000
+                     0xe0959005u, // adds r9, r5, r5
+                     0xe051a006u, // subs r10, r1, r6
+                     0xe1b0b1a0u, // lsrs r11, r0, #3
+                     0xe59f8008u, // ldr r8, [pc, #8]
+                     0xe51f9010u, // ldr r9, [pc, #-16]
+                     0xe7d4a021u, // ldrb r10, [r4, r1, lsr #0] (LSR #32)
+                     0xe7d4b045u, // ldrb r11, [r4, r5, asr #0] (ASR #32)
+                     0xe7d4c087u, // ldrb r12, [r4, r7, lsl #1]
+                     0xe194e0f1u, // ldrsh lr, [r4, r1]
+                     0xe19480d1u, // ldrsb r8, [r4, r1]
+                     0xeafffffeu })
+                push32(spec.code, bits);
+            for (unsigned budget = 1; budget <= spec.code.size() / 4; ++budget) {
+                spec.budget = budget;
+                if (!run_pair("arm-specialized-alu-loads", *dc, *da, spec, base_seed, true, cov, true))
+                    ++failures;
+            }
+        }
+        // Fused compare/subs/tst/lsrs + conditional branch, direct entry to Bcc,
+        // and PC-relative ADD/SUB branch folding.
+        {
+            program fused;
+            fused.init[0] = 0x00000003u;
+            fused.init[1] = 0x80000001u;
+            fused.init[2] = 0x00000005u;
+            for (auto bits : {
+                     0xea000002u, // b direct_bcc
+                     0xe3500003u, // cmp r0, #3
+                     0x0a000002u, // direct_bcc: beq skip1
+                     0xe2822001u, // add r2, r2, #1
+                     0xe2500001u, // subs r0, r0, #1
+                     0x1afffffbu, // bne loop_back (back to cmp r0,#3)
+                     0xe3110102u, // skip1: tst r1, #0x80000000 (rotated imm)
+                     0x1a000001u, // bne skip2
+                     0xe2822002u, // add r2, r2, #2
+                     0xe1b030a0u, // skip2: lsrs r3, r0, #1
+                     0x2a000001u, // bcs carry_set
+                     0xe2822004u, // add r2, r2, #4
+                     0xe3520000u, // carry_set: cmp r2, #0
+                     0x128ff004u, // addne pc, pc, #4 (skip 2 insns)
+                     0xe2822008u, // add r2, r2, #8
+                     0xe2822010u, // add r2, r2, #16
+                     0xe24ff004u, // sub pc, pc, #4 (self-branch? 8-4=+4 -> next insn)
+                     0xe2822020u, // add r2, r2, #32
+                     0xeafffffeu })
+                push32(fused.code, bits);
+            for (unsigned budget = 1; budget <= 20; ++budget) {
+                fused.budget = budget;
+                if (!run_pair("arm-fused-branches-pc-addsub", *dc, *da, fused, base_seed, true, cov, true))
+                    ++failures;
+            }
+        }
+        // Cross-page fall-through (page_end) and cross-page branch chaining.
+        {
+            program chain;
+            chain.addr = (PROG_CODE_LO | 4095u) - 11; // 3 words before next 4 KiB page
+            chain.init[0] = 0;
+            for (auto bits : {
+                     0xe2800001u, // +0: add r0, r0, #1
+                     0xe2800002u, // +4: add r0, r0, #2
+                     0xe2800004u, // +8: add r0, r0, #4 (last word of page -> fall through)
+                     0xe2800008u, // next page +0: add r0, r0, #8
+                     0xeafffffbu, // next page +4: b back to +0 (cross-page branch)
+                     0xeafffffeu })
+                push32(chain.code, bits);
+            for (unsigned budget = 1; budget <= 16; ++budget) {
+                chain.budget = budget;
+                if (!run_pair("arm-cross-page-chain", *dc, *da, chain, base_seed, true, cov, true))
+                    ++failures;
+            }
+        }
     }
     program memory_pairs;
     memory_pairs.thumb = true;
