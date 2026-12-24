@@ -5,7 +5,6 @@
 #include "word_loop.h"
 #include <atomic>
 #include <bit>
-#include <cpu/12l1r/tlb.h>
 #include <cpu/ekalynx.h>
 #include <cpu/vfp.h>
 #include <common/bytes.h>
@@ -13,6 +12,14 @@
 #include <cstring>
 #include <unordered_map>
 #include <vector>
+
+#if defined(_MSC_VER)
+#define EKALYNX_NOINLINE __declspec(noinline)
+#elif defined(__GNUC__)
+#define EKALYNX_NOINLINE [[gnu::noinline]]
+#else
+#define EKALYNX_NOINLINE
+#endif
 
 namespace eka2l1::arm {
     namespace {
@@ -58,11 +65,68 @@ namespace eka2l1::arm {
             return (masks[cond] >> (flags >> 28)) & 1;
         }
 
-        std::uint32_t subtract(std::uint32_t a, std::uint32_t b, std::uint32_t& flags) {
-            const auto result = a - b;
-            flags = (flags & 0x0fffffffu) | (result & N) | (result ? 0 : Z) | (a >= b ? C : 0)
-                | (((a ^ b) & (a ^ result)) >> 31 ? V : 0);
-            return result;
+        std::uint32_t sub_nzcv(std::uint32_t a, std::uint32_t b, std::uint32_t& nzcv) {
+#if defined(__aarch64__) && defined(__GNUC__)
+            std::uint32_t r;
+            std::uint64_t f;
+            asm("subs %w[r], %w[a], %w[b]\n\tmrs %[f], nzcv"
+                : [r] "=r"(r), [f] "=r"(f)
+                : [a] "r"(a), [b] "r"(b)
+                : "cc");
+            nzcv = static_cast<std::uint32_t>(f);
+            return r;
+#else
+            const auto r = a - b;
+            nzcv = (r & N) | (r ? 0u : Z) | (a >= b ? C : 0u) | ((((a ^ b) & (a ^ r)) >> 31) ? V : 0u);
+            return r;
+#endif
+        }
+
+        std::uint32_t add_nzcv(std::uint32_t a, std::uint32_t b, std::uint32_t& nzcv) {
+#if defined(__aarch64__) && defined(__GNUC__)
+            std::uint32_t r;
+            std::uint64_t f;
+            asm("adds %w[r], %w[a], %w[b]\n\tmrs %[f], nzcv"
+                : [r] "=r"(r), [f] "=r"(f)
+                : [a] "r"(a), [b] "r"(b)
+                : "cc");
+            nzcv = static_cast<std::uint32_t>(f);
+            return r;
+#else
+            const auto r = a + b;
+            nzcv = (r & N) | (r ? 0u : Z) | (r < a ? C : 0u) | (((~(a ^ b) & (a ^ r)) >> 31) ? V : 0u);
+            return r;
+#endif
+        }
+
+        std::uint32_t cmp_nzcv(std::uint32_t a, std::uint32_t b) {
+#if defined(__aarch64__) && defined(__GNUC__)
+            std::uint64_t f;
+            asm("cmp %w[a], %w[b]\n\tmrs %[f], nzcv"
+                : [f] "=r"(f)
+                : [a] "r"(a), [b] "r"(b)
+                : "cc");
+            return static_cast<std::uint32_t>(f);
+#else
+            std::uint32_t f;
+            sub_nzcv(a, b, f);
+            return f;
+#endif
+        }
+
+        std::uint32_t cmn_nzcv(std::uint32_t a, std::uint32_t b) {
+#if defined(__aarch64__) && defined(__GNUC__)
+            std::uint64_t f;
+            asm("cmn %w[a], %w[b]\n\tmrs %[f], nzcv"
+                : [f] "=r"(f)
+                : [a] "r"(a), [b] "r"(b)
+                : "cc");
+            return static_cast<std::uint32_t>(f);
+#else
+            std::uint32_t f;
+            add_nzcv(a, b, f);
+            return f;
+#endif
         }
 
         std::uint32_t shift(std::uint32_t value, unsigned type, unsigned n, bool immediate, bool& carry) {
@@ -192,6 +256,11 @@ namespace eka2l1::arm {
         }
 
         class interpreter final : public core {
+            struct alignas(16) fast_tlb_entry {
+                std::uint32_t tag { 0xFFFFFFFFu };
+                std::uintptr_t host_delta {};
+            };
+            static_assert(sizeof(fast_tlb_entry) == 16);
             struct code_page {
                 std::uint64_t key;
                 std::unique_ptr<instruction[]> entries;
@@ -202,11 +271,22 @@ namespace eka2l1::arm {
             std::unordered_map<std::uint64_t, code_page> pages_;
             std::array<code_page*, 512> recent_ {};
             thread_context state_ {};
-            r12l1::tlb tlb_ { 12 };
+            std::array<fast_tlb_entry, 512> read_tlb_ {};
+            std::array<fast_tlb_entry, 512> write_tlb_ {};
+            std::array<fast_tlb_entry, 512> exec_tlb_ {};
             exclusive_monitor* monitor_;
             std::uint32_t asid_ {}, retired_ {};
             bool tagged_ {};
             std::atomic<bool> stopped_ {};
+
+            std::uint8_t* tlb_ptr(address addr, unsigned size, bool write) const {
+                const auto& entry = (write ? write_tlb_ : read_tlb_)[(addr >> 12) & 511u];
+                if (entry.tag != (addr & ~4095u))
+                    return nullptr;
+                if (size != 1 && (addr & 4095u) > 4096u - size)
+                    return nullptr;
+                return reinterpret_cast<std::uint8_t*>(entry.host_delta + addr);
+            }
 
             void exchange(std::uint32_t target) {
                 const bool thumb = target & 1;
@@ -216,14 +296,14 @@ namespace eka2l1::arm {
 
             template <typename U, typename Callback>
             U access(address addr, U value, Callback& callback, bool write, bool code = false) {
-                auto& entry = tlb_.entries[(addr >> 12) & r12l1::TLB_ENTRY_MASK];
-                const auto tag = code ? entry.execute_addr : write ? entry.write_addr : entry.read_addr;
-                const auto offset = addr & 4095;
-                if (tag == (addr & ~4095u) && offset <= 4096 - sizeof(U)) {
+                const auto& entry = (code ? exec_tlb_ : write ? write_tlb_ : read_tlb_)[(addr >> 12) & 511u];
+                const auto offset = addr & 4095u;
+                if (entry.tag == (addr & ~4095u) && (sizeof(U) == 1 || offset <= 4096u - sizeof(U))) {
+                    auto* ptr = reinterpret_cast<std::uint8_t*>(entry.host_delta + addr);
                     if (write)
-                        std::memcpy(entry.host_base + offset, &value, sizeof(U));
+                        std::memcpy(ptr, &value, sizeof(U));
                     else
-                        std::memcpy(&value, entry.host_base + offset, sizeof(U));
+                        std::memcpy(&value, ptr, sizeof(U));
                 } else if (!callback(addr, &value)
                     && exception_handler(
                         write ? exception_type_access_violation_write : exception_type_access_violation_read, addr)) {
@@ -324,6 +404,16 @@ namespace eka2l1::arm {
                     state_.fpscr = vfp_apply_exceptions(exceptions, bits, state_.fpscr);
             }
 
+            arm_op* decode_arm_page_table(code_page& slot, address base, const void* const* handlers);
+            thumb::op* decode_thumb_page_table(code_page& slot, address base);
+            EKALYNX_NOINLINE static std::uint32_t run_arm_data_slow(std::uint32_t bits,
+                std::array<std::uint32_t, 16>& regs, std::uint32_t& cpsr, std::uint32_t pc);
+            EKALYNX_NOINLINE static void run_arm_dual_multiply_slow(std::uint32_t bits,
+                std::array<std::uint32_t, 16>& regs, std::uint32_t& cpsr);
+            EKALYNX_NOINLINE unsigned run_word_loop_slow(const word_loop& loop,
+                std::array<std::uint32_t, 16>& regs, unsigned budget);
+            EKALYNX_NOINLINE bool execute_word_loop_first_slow(const arm_op& op,
+                std::array<std::uint32_t, 16>& regs);
             void run_arm_page(std::uint32_t budget);
             void run_thumb_page(std::uint32_t budget);
 
@@ -344,7 +434,7 @@ namespace eka2l1::arm {
                     state_.set_pc(pc);
                     if (!(state_.cpsr & 0x200)) {
                         const auto before = retired_;
-                        const auto limit = before + std::min(budget - before, 256u);
+                        const auto limit = before + std::min(budget - before, 4096u);
                         if (thumb)
                             run_thumb_page(limit);
                         else
@@ -379,9 +469,29 @@ namespace eka2l1::arm {
                 pages_.clear();
             }
             void imb_range(address, std::size_t) override { clear_instruction_cache(); }
-            void flush_tlb() override { tlb_.flush(); }
-            void set_tlb_page(address addr, std::uint8_t* ptr, prot perm) override { tlb_.add(addr, ptr, perm); }
-            void dirty_tlb_page(address addr) override { tlb_.make_dirty(addr); }
+            void flush_tlb() override {
+                read_tlb_.fill({});
+                write_tlb_.fill({});
+                exec_tlb_.fill({});
+            }
+            void set_tlb_page(address addr, std::uint8_t* ptr, prot perm) override {
+                const auto page = addr & ~4095u;
+                const auto slot = (addr >> 12) & 511u;
+                const auto delta = reinterpret_cast<std::uintptr_t>(ptr) - addr;
+                read_tlb_[slot] = (perm & prot_read) ? fast_tlb_entry { page, delta } : fast_tlb_entry {};
+                write_tlb_[slot] = (perm & prot_write) ? fast_tlb_entry { page, delta } : fast_tlb_entry {};
+                exec_tlb_[slot] = (perm & prot_exec) ? fast_tlb_entry { page, delta } : fast_tlb_entry {};
+            }
+            void dirty_tlb_page(address addr) override {
+                const auto page = addr & ~4095u;
+                const auto slot = (addr >> 12) & 511u;
+                if (read_tlb_[slot].tag == page)
+                    read_tlb_[slot] = {};
+                if (write_tlb_[slot].tag == page)
+                    write_tlb_[slot] = {};
+                if (exec_tlb_[slot].tag == page)
+                    exec_tlb_[slot] = {};
+            }
             bool should_clear_old_memory_map() const override { return false; }
             std::uint32_t get_num_instruction_executed() override { return retired_; }
             std::uint32_t get_pc() override { return get_reg(15); }
@@ -401,56 +511,237 @@ namespace eka2l1::arm {
             void set_vfp(std::size_t i, std::uint32_t v) override { state_.fpu_registers[i] = v; }
         };
 
-        void interpreter::run_arm_page(std::uint32_t budget) {
-            const auto start = state_.get_pc(), base = start & ~4095u;
-            auto& slot = lookup_page(base >> 12, false);
-            if (!slot.arm_ops) {
-                auto& entry = tlb_.entries[(base >> 12) & r12l1::TLB_ENTRY_MASK];
-                if (entry.execute_addr != base)
-                    return;
-                slot.arm_ops = std::make_unique_for_overwrite<arm_op[]>(1025);
-                for (unsigned i = 0; i < 1024; ++i) {
-                    std::uint32_t bits;
-                    std::memcpy(&bits, entry.host_base + 4 * i, 4);
-                    slot.arm_ops[i] = decode_arm_page(bits);
-                    const auto branch = slot.arm_ops[i];
-                    if (branch.code == arm_code::branch && branch.value > 0u - word_loop::capacity
-                        && i >= 0u - branch.value) {
-                        const auto start = i + branch.value;
-                        if (auto loop = analyze_word_loop(slot.arm_ops.get() + start, 1 - branch.value)) {
-                            slot.arm_ops[start].code = arm_code::word_loop_entry;
-                            slot.arm_ops[start].cond = 16;
-                            slot.arm_ops[start].value = static_cast<unsigned>(slot.loops.size());
-                            slot.loops.push_back(*loop);
-                        }
+        EKALYNX_NOINLINE arm_op* interpreter::decode_arm_page_table(code_page& slot, address base,
+            [[maybe_unused]] const void* const* handlers) {
+            const auto& entry = exec_tlb_[(base >> 12) & 511u];
+            if (entry.tag != base)
+                return nullptr;
+            const auto* code = reinterpret_cast<const std::uint8_t*>(entry.host_delta + base);
+            slot.arm_ops = std::make_unique_for_overwrite<arm_op[]>(1025);
+            for (unsigned i = 0; i < 1024; ++i) {
+                std::uint32_t bits;
+                std::memcpy(&bits, code + 4 * i, 4);
+                slot.arm_ops[i] = decode_arm_page(bits);
+                const auto branch = slot.arm_ops[i];
+                if (branch.code == arm_code::branch && branch.value > 0u - word_loop::capacity
+                    && i >= 0u - branch.value) {
+                    const auto loop_start = i + branch.value;
+                    if (auto loop = analyze_word_loop(slot.arm_ops.get() + loop_start, 1 - branch.value)) {
+                        slot.arm_ops[loop_start].code = arm_code::word_loop_entry;
+                        slot.arm_ops[loop_start].cond = 14;
+                        slot.arm_ops[loop_start].value = static_cast<unsigned>(slot.loops.size());
+                        slot.loops.push_back(*loop);
                     }
                 }
-                for (unsigned i = 1; i < 1024; ++i)
-                    fuse_arm(slot.arm_ops[i - 1], slot.arm_ops[i]);
-                for (unsigned i = 0; i + 2 < 1024; ++i)
-                    fuse_arm_block(slot.arm_ops.get() + i, 1024 - i);
-                slot.arm_ops[1024] = { .code = arm_code::page_end, .cond = 14 };
             }
-            const auto* ops = slot.arm_ops.get();
-            auto& regs = state_.cpu_registers;
-            auto index = (start & 4095) >> 2;
-            auto remaining = budget - retired_;
-            auto flags = state_.cpsr;
-            auto ptr = [&](unsigned addr, unsigned size, bool write) -> std::uint8_t* {
-                auto& entry = tlb_.entries[(addr >> 12) & r12l1::TLB_ENTRY_MASK];
-                if ((write ? entry.write_addr : entry.read_addr) != (addr & ~4095u) || (addr & 4095) > 4096 - size)
-                    return nullptr;
-                return entry.host_base + (addr & 4095);
-            };
-            auto transfer = [&]<bool write, bool byte>(unsigned addr, std::uint32_t& value) {
-                auto* p = ptr(addr, byte ? 1 : 4, write);
+            for (unsigned i = 1; i < 1024; ++i)
+                fuse_arm(slot.arm_ops[i - 1], slot.arm_ops[i]);
+            for (unsigned i = 0; i + 2 < 1024; ++i)
+                fuse_arm_block(slot.arm_ops.get() + i, 1024 - i);
+            slot.arm_ops[1024] = { .code = arm_code::page_end, .cond = 14 };
+            // Pre-resolve page-local targets/PCs and wrap predicated ops for branchless dispatch.
+            for (unsigned i = 0; i < 1024; ++i) {
+                auto& op = slot.arm_ops[i];
+                const auto pc = base + 4u * i;
+                switch (op.code) {
+                case arm_code::branch:
+                    op.aux = i + op.value;
+                    break;
+                case arm_code::call:
+                    op.aux = i + op.value;
+                    op.value = pc + 4u;
+                    break;
+                case arm_code::blx:
+                    op.value = pc + 4u;
+                    break;
+                case arm_code::ldr_lit:
+                case arm_code::ldr_pc_literal:
+                    op.value = pc + op.value;
+                    break;
+                case arm_code::ldr_pc_table:
+                    op.value = pc + 8u;
+                    break;
+                case arm_code::cmp_branch:
+                case arm_code::cmp_i_branch:
+                case arm_code::subs_i_branch:
+                case arm_code::tst_i_branch:
+                case arm_code::lsrs_branch:
+                    op.aux = (i + 1u) + op.aux;
+                    break;
+                default:
+                    break;
+                }
+#if defined(__GNUC__)
+                const auto real_h = handlers[static_cast<unsigned>(op.code)];
+                if (op.cond < 14) {
+                    op.real_handler = real_h;
+                    op.handler = handlers[static_cast<unsigned>(arm_code::cond_check)];
+                    op.code = arm_code::cond_check;
+                } else {
+                    op.handler = real_h;
+                }
+#else
+                if (op.cond < 14) {
+                    op.real_code = op.code;
+                    op.code = arm_code::cond_check;
+                }
+#endif
+            }
+#if defined(__GNUC__)
+            slot.arm_ops[1024].handler = handlers[static_cast<unsigned>(arm_code::page_end)];
+#endif
+            return slot.arm_ops.get();
+        }
+
+        EKALYNX_NOINLINE thumb::op* interpreter::decode_thumb_page_table(code_page& slot, address base) {
+            const auto& entry = exec_tlb_[(base >> 12) & 511u];
+            if (entry.tag != base)
+                return nullptr;
+            const auto* code = reinterpret_cast<const std::uint8_t*>(entry.host_delta + base);
+            slot.thumb_ops = std::make_unique_for_overwrite<thumb::op[]>(2049);
+            for (unsigned i = 0; i < 2048; ++i) {
+                std::uint16_t bits;
+                std::memcpy(&bits, code + 2 * i, sizeof(bits));
+                slot.thumb_ops[i] = thumb::decode(bits);
+                if (i)
+                    thumb::fuse(slot.thumb_ops[i - 1], slot.thumb_ops[i]);
+            }
+            slot.thumb_ops[2048] = { thumb::code::other, 0, 0, 0 };
+            return slot.thumb_ops.get();
+        }
+
+        EKALYNX_NOINLINE std::uint32_t interpreter::run_arm_data_slow(std::uint32_t bits,
+            std::array<std::uint32_t, 16>& regs, std::uint32_t& cpsr, std::uint32_t pc) {
+            return data_processing(bits, regs, cpsr, pc, 4);
+        }
+
+        EKALYNX_NOINLINE void interpreter::run_arm_dual_multiply_slow(std::uint32_t bits,
+            std::array<std::uint32_t, 16>& regs, std::uint32_t& cpsr) {
+            ekalynx::dual_multiply(bits, regs, cpsr);
+        }
+
+        EKALYNX_NOINLINE unsigned interpreter::run_word_loop_slow(const word_loop& loop,
+            std::array<std::uint32_t, 16>& regs, unsigned budget) {
+            return run_word_loop(loop, regs, budget, [this](unsigned addr, unsigned size, bool write) {
+                return tlb_ptr(addr, size, write);
+            });
+        }
+
+        EKALYNX_NOINLINE bool interpreter::execute_word_loop_first_slow(const arm_op& op,
+            std::array<std::uint32_t, 16>& regs) {
+            using enum arm_code;
+            const auto a = regs[op.a];
+            auto& d = regs[op.d];
+            switch (op.code) {
+            case add_i:
+                d = a + op.value;
+                return true;
+            case sub_i:
+                d = a - op.value;
+                return true;
+            case mov_i:
+                d = op.value;
+                return true;
+            case mov_lsl:
+                d = regs[op.b] << op.shift;
+                return true;
+            case add_lsl:
+                d = a + (regs[op.b] << op.shift);
+                return true;
+            case ldr: {
+                auto* p = tlb_ptr(a + op.value, 4, false);
                 if (!p)
                     return false;
-                if constexpr (write && byte)
+                std::memcpy(&d, p, 4);
+                return true;
+            }
+            case str: {
+                auto* p = tlb_ptr(a + op.value, 4, true);
+                if (!p)
+                    return false;
+                std::memcpy(p, &d, 4);
+                return true;
+            }
+            case str_index: {
+                const auto updated = a + (regs[op.b] << op.shift);
+                auto* p = tlb_ptr(updated, 4, true);
+                if (!p)
+                    return false;
+                std::memcpy(p, &d, 4);
+                if (op.flags)
+                    regs[op.a] = updated;
+                return true;
+            }
+            case ldm:
+            case stm: {
+                const bool store = op.code == stm;
+                auto* p = tlb_ptr(a + static_cast<std::int8_t>(op.flags), 4u * op.shift, store);
+                if (!p)
+                    return false;
+                for (auto mask = op.value; mask; mask &= mask - 1, p += 4) {
+                    auto& r = regs[std::countr_zero(mask)];
+                    if (store)
+                        std::memcpy(p, &r, 4);
+                    else
+                        std::memcpy(&r, p, 4);
+                }
+                return true;
+            }
+            default:
+                return false;
+            }
+        }
+
+        void interpreter::run_arm_page(std::uint32_t budget) {
+#if defined(__GNUC__)
+#define EKALYNX_HANDLER_ADDRESS(name) &&handle_##name,
+            static const void* const handlers[] = { EKALYNX_ARM_CODES(EKALYNX_HANDLER_ADDRESS) };
+#undef EKALYNX_HANDLER_ADDRESS
+#else
+            constexpr const void* const* handlers = nullptr;
+#endif
+            const auto start = state_.get_pc();
+            auto base = start & ~4095u;
+            auto* slot = &lookup_page(base >> 12, false);
+            auto* ops = slot->arm_ops.get();
+            if (!ops) {
+                ops = decode_arm_page_table(*slot, base, handlers);
+                if (!ops)
+                    return;
+            }
+            auto& regs = state_.cpu_registers;
+            const arm_op* ip = ops + ((start & 4095u) >> 2);
+            auto remaining = budget - retired_;
+            // Keep NZCV separate from low CPSR bits and never take either's address.
+            std::uint32_t nzcv = state_.cpsr & 0xf0000000u;
+            std::uint32_t cpsr_low = state_.cpsr & 0x0fffffffu;
+            std::uint32_t target = 0;
+
+            auto ptr = [&]<bool Write, unsigned Size>(std::uint32_t addr) -> std::uint8_t* {
+                const auto& entry = (Write ? write_tlb_ : read_tlb_)[(addr >> 12) & 511u];
+                if (entry.tag != (addr & ~4095u))
+                    return nullptr;
+                if constexpr (Size != 1) {
+                    if ((addr & 4095u) > 4096u - Size)
+                        return nullptr;
+                }
+                return reinterpret_cast<std::uint8_t*>(entry.host_delta + addr);
+            };
+            auto ptr_dyn = [&](std::uint32_t addr, unsigned size, bool write) -> std::uint8_t* {
+                const auto& entry = (write ? write_tlb_ : read_tlb_)[(addr >> 12) & 511u];
+                if (entry.tag != (addr & ~4095u) || (size != 1 && (addr & 4095u) > 4096u - size))
+                    return nullptr;
+                return reinterpret_cast<std::uint8_t*>(entry.host_delta + addr);
+            };
+            auto transfer = [&]<bool Write, bool Byte>(std::uint32_t addr, std::uint32_t& value) {
+                auto* p = ptr.template operator()<Write, Byte ? 1u : 4u>(addr);
+                if (!p)
+                    return false;
+                if constexpr (Write && Byte)
                     *p = static_cast<std::uint8_t>(value);
-                else if constexpr (write)
+                else if constexpr (Write)
                     std::memcpy(p, &value, 4);
-                else if constexpr (byte)
+                else if constexpr (Byte)
                     value = *p;
                 else
                     std::memcpy(&value, p, 4);
@@ -458,21 +749,25 @@ namespace eka2l1::arm {
             };
             const auto halfword = [&]<arm_code Code>(const arm_op& op) {
                 using enum arm_code;
-                constexpr bool indexed = Code == ldrh_index || Code == strh_index;
+                constexpr bool indexed = Code == ldrh_index || Code == strh_index || Code == ldrsh_index
+                    || Code == ldrsb_index;
                 constexpr bool store = Code == strh || Code == strh_index;
+                constexpr unsigned size = Code == ldrsb_index ? 1u : 2u;
                 const auto address = regs[op.a];
                 const auto updated = address + (indexed ? regs[op.b] : op.value);
-                auto* p = ptr(!indexed && op.flags ? address : updated, 2, store);
+                auto* p = ptr.template operator()<store, size>(!indexed && op.flags ? address : updated);
                 if (!p)
                     return false;
                 auto& dest = regs[op.d];
                 if constexpr (store) {
                     const auto value = static_cast<std::uint16_t>(dest);
                     std::memcpy(p, &value, sizeof(value));
+                } else if constexpr (Code == ldrsb_index) {
+                    dest = static_cast<std::uint32_t>(static_cast<std::int8_t>(*p));
                 } else {
                     std::uint16_t value;
                     std::memcpy(&value, p, sizeof(value));
-                    dest = Code == ldrsh ? static_cast<std::int16_t>(value) : value;
+                    dest = (Code == ldrsh || Code == ldrsh_index) ? static_cast<std::int16_t>(value) : value;
                 }
                 if (!indexed && op.flags)
                     regs[op.a] = updated;
@@ -505,12 +800,15 @@ namespace eka2l1::arm {
                 using enum arm_code;
                 unsigned completed = 0;
                 const auto step = [&]<arm_code Code>() {
-                    const auto& op = ops[index + completed];
+                    const auto& op = ip[completed];
                     if constexpr (Code == ldrh_index || Code == strh_index || Code == strh) {
                         if (!halfword.template operator()<Code>(op))
                             return false;
                     } else if constexpr (Code == data) {
-                        data_processing(op.value, regs, flags, base + 4 * (index + completed), 4);
+                        std::uint32_t tmp = cpsr_low | nzcv;
+                        run_arm_data_slow(op.value, regs, tmp, base + 4u * static_cast<unsigned>((ip + completed) - ops));
+                        nzcv = tmp & 0xf0000000u;
+                        cpsr_low = tmp & 0x0fffffffu;
                     } else {
                         arithmetic.template operator()<Code>(op);
                     }
@@ -521,365 +819,653 @@ namespace eka2l1::arm {
                 const bool success = step.template operator()<First>()
                     && (remaining < 1 + sizeof...(Rest) || (step.template operator()<Rest>() && ...));
                 const auto skipped = success ? completed - 1 : completed;
-                index += skipped;
+                ip += skipped;
                 remaining -= skipped;
                 return success;
             };
-            while (remaining) {
-                const auto* decoded = &ops[index];
-                if (decoded->cond != 14) [[unlikely]] {
-                    if (decoded->code == arm_code::word_loop_entry) {
-                        const auto& loop = slot.loops[decoded->value];
-                        if (const auto iterations = run_word_loop(loop, regs, remaining, ptr)) {
-                            const auto left = regs[loop.reverse_compare ? loop.limit : loop.counter];
-                            const auto right = regs[loop.reverse_compare ? loop.counter : loop.limit];
-                            subtract(left, right, flags);
-                            remaining -= iterations * loop.length;
-                            if (regs[loop.counter] == regs[loop.limit])
-                                index += loop.length;
-                            continue;
-                        }
-                        decoded = &loop.body[0];
-                    } else if (decoded->cond < 14 && !passes(decoded->cond, flags))
-                        goto advance_arm;
+
+            const auto run_vfp_mem = [&]<bool Store>() {
+                const auto pc = base + 4u * static_cast<unsigned>(ip - ops);
+                const auto address = ip->a == 15 ? pc + 8u : regs[ip->a];
+                const auto updated = address + ip->value;
+                const auto bytes = 4u * ip->shift;
+                auto* memory = ptr_dyn(ip->flags & 1 ? address : updated, bytes, Store);
+                if (!memory)
+                    return false;
+                auto* words = state_.fpu_registers.data() + ip->b;
+                if constexpr (Store)
+                    std::memcpy(memory, words, bytes);
+                else
+                    std::memcpy(words, memory, bytes);
+                if (ip->flags & 2)
+                    regs[ip->a] = updated;
+                return true;
+            };
+            const auto run_multiple = [&]<bool Store>() {
+                const auto a = regs[ip->a];
+                auto* p = ptr_dyn(a + static_cast<std::int8_t>(ip->flags), 4u * ip->shift, Store);
+                if (!p)
+                    return false;
+                if constexpr (Store) {
+                    if (ip->value & 0x8000u)
+                        regs[15] = base + 4u * static_cast<unsigned>(ip - ops) + 8u;
                 }
-                {
-                const auto& op = *decoded;
+                for (auto mask = ip->value; mask; mask &= mask - 1, p += 4) {
+                    auto& r = regs[std::countr_zero(mask)];
+                    if constexpr (Store)
+                        std::memcpy(p, &r, 4);
+                    else
+                        std::memcpy(&r, p, 4);
+                }
+                if (ip->b)
+                    regs[ip->a] = a + static_cast<std::int8_t>(ip->b);
+                return true;
+            };
+
+            if (!remaining) [[unlikely]]
+                goto done_at_ip;
+
+            {
                 using enum arm_code;
-                auto a = regs[op.a];
-                auto& d = regs[op.d];
 #if defined(__GNUC__)
-                // A label table avoids the jump-table base and offset arithmetic of the switch.
-#define EKALYNX_HANDLER_ADDRESS(name) &&handle_##name,
-                static const void* const handlers[] = { EKALYNX_ARM_CODES(EKALYNX_HANDLER_ADDRESS) };
-#undef EKALYNX_HANDLER_ADDRESS
-#define EKALYNX_CASE(name) \
-    case name:             \
-    handle_##name:
-                goto *handlers[static_cast<unsigned>(op.code)];
+#define EKALYNX_JUMP(target_h)                              \
+    do {                                                    \
+        const void* _h = (target_h);                        \
+        asm volatile("" : "+r"(_h) : "i"(__COUNTER__));     \
+        goto *_h;                                           \
+    } while (0)
+#define EKALYNX_DISPATCH() EKALYNX_JUMP(ip->handler)
+#define EKALYNX_NEXT()                                      \
+    do {                                                    \
+        const void* _h = (++ip)->handler;                   \
+        if (!--remaining) [[unlikely]]                      \
+            goto done_at_ip;                                \
+        asm volatile("" : "+r"(_h) : "i"(__COUNTER__));     \
+        goto *_h;                                           \
+    } while (0)
+#define EKALYNX_CASE(name) handle_##name:
 #else
-#define EKALYNX_CASE(name) case name:
+                arm_code code = ip->code;
+#define EKALYNX_DISPATCH()          \
+    do {                            \
+        code = ip->code;            \
+        goto dispatch_switch;       \
+    } while (0)
+#define EKALYNX_NEXT()                                \
+    do {                                              \
+        ++ip;                                         \
+        if (!--remaining) [[unlikely]]                \
+            goto done_at_ip;                          \
+        EKALYNX_DISPATCH();                           \
+    } while (0)
+#define EKALYNX_CASE(name) case arm_code::name:
 #endif
-                switch (op.code) {
-#define EKALYNX_RUN_ARM_BLOCK(_, name, ...)              \
-    EKALYNX_CASE(name)                                   \
-        if (!run_block.template operator()<__VA_ARGS__>()) \
-            goto done;                                   \
-        break;
+#define EKALYNX_BRANCH_IDX(target_idx)                                         \
+    do {                                                                       \
+        const auto next_idx = (target_idx);                                    \
+        if (next_idx < 1024u) {                                                \
+            ip = ops + next_idx;                                               \
+            if (!remaining) [[unlikely]]                                       \
+                goto done_at_ip;                                               \
+            EKALYNX_DISPATCH();                                                \
+        }                                                                      \
+        target = base + 4u * next_idx;                                         \
+        goto chain_arm_target;                                                 \
+    } while (0)
+#define EKALYNX_BRANCH_ABS(dst)                                                \
+    do {                                                                       \
+        target = (dst);                                                        \
+        if (target & 1u) {                                                     \
+            retired_ = budget - remaining;                                     \
+            state_.cpsr = (cpsr_low | nzcv) | T;                               \
+            state_.set_pc(target & ~1u);                                       \
+            return;                                                            \
+        }                                                                      \
+        const auto next_idx = (target - base) >> 2;                            \
+        if (next_idx < 1024u) {                                                \
+            ip = ops + next_idx;                                               \
+            if (!remaining) [[unlikely]]                                       \
+                goto done_at_ip;                                               \
+            EKALYNX_DISPATCH();                                                \
+        }                                                                      \
+        goto chain_arm_target;                                                 \
+    } while (0)
+
+                EKALYNX_DISPATCH();
+#if !defined(__GNUC__)
+            dispatch_switch:
+#endif
+                switch (
+#if defined(__GNUC__)
+                    ip->code
+#else
+                    code
+#endif
+                ) {
+#define EKALYNX_RUN_ARM_BLOCK(_, name, ...)                  \
+    EKALYNX_CASE(name)                                       \
+        if (!run_block.template operator()<__VA_ARGS__>())   \
+            goto done_at_ip;                                 \
+        EKALYNX_NEXT();
                 EKALYNX_ARM_BLOCKS(EKALYNX_RUN_ARM_BLOCK, _)
 #undef EKALYNX_RUN_ARM_BLOCK
+                EKALYNX_CASE(cond_check)
+                    if (!passes(ip->cond, nzcv))
+                        EKALYNX_NEXT();
+#if defined(__GNUC__)
+                    EKALYNX_JUMP(ip->real_handler);
+#else
+                    code = ip->real_code;
+                    goto dispatch_switch;
+#endif
                 EKALYNX_CASE(data) {
-                    const auto next = data_processing(op.value, regs, flags, base + 4 * index, 4);
-                    index = ((next - base) >> 2) - 1;
-                    if (index + 1 >= 1024) [[unlikely]]
-                        goto leave_page;
-                    break;
+                    const auto pc = base + 4u * static_cast<unsigned>(ip - ops);
+                    std::uint32_t tmp = cpsr_low | nzcv;
+                    const auto next = run_arm_data_slow(ip->value, regs, tmp, pc);
+                    nzcv = tmp & 0xf0000000u;
+                    cpsr_low = tmp & 0x0fffffffu;
+                    if (next == pc + 4u)
+                        EKALYNX_NEXT();
+                    --remaining;
+                    target = next;
+                    const auto next_idx = (target - base) >> 2;
+                    if (next_idx < 1024u) {
+                        ip = ops + next_idx;
+                        if (!remaining) [[unlikely]]
+                            goto done_at_ip;
+                        EKALYNX_DISPATCH();
+                    }
+                    goto chain_arm_target;
                 }
                 EKALYNX_CASE(vfp_load)
-                EKALYNX_CASE(vfp_store) {
-                    const bool store = op.code == vfp_store;
-                    const auto address = op.a == 15 ? base + 4 * index + 8 : a;
-                    const auto updated = address + op.value;
-                    const auto bytes = 4u * op.shift;
-                    auto* memory = ptr(op.flags & 1 ? address : updated, bytes, store);
-                    if (!memory)
-                        goto done;
-                    auto* words = state_.fpu_registers.data() + op.b;
-                    if (store)
-                        std::memcpy(memory, words, bytes);
-                    else
-                        std::memcpy(words, memory, bytes);
-                    if (op.flags & 2)
-                        regs[op.a] = updated;
-                    break;
-                }
+                    if (!run_vfp_mem.template operator()<false>())
+                        goto done_at_ip;
+                    EKALYNX_NEXT();
+                EKALYNX_CASE(vfp_store)
+                    if (!run_vfp_mem.template operator()<true>())
+                        goto done_at_ip;
+                    EKALYNX_NEXT();
                 EKALYNX_CASE(hint)
-                    break;
-                EKALYNX_CASE(dual_multiply)
-                    ekalynx::dual_multiply(op.value, regs, flags);
-                    break;
+                    EKALYNX_NEXT();
+                EKALYNX_CASE(dual_multiply) {
+                    std::uint32_t tmp = cpsr_low | nzcv;
+                    run_arm_dual_multiply_slow(ip->value, regs, tmp);
+                    nzcv = tmp & 0xf0000000u;
+                    cpsr_low = tmp & 0x0fffffffu;
+                    EKALYNX_NEXT();
+                }
                 EKALYNX_CASE(vfp_math)
-                    execute_vfp_arithmetic(op.value);
-                    break;
-                EKALYNX_CASE(write_flags)
-                    flags = (flags & ~op.value) | (regs[op.b] & op.value);
-                    break;
+                    execute_vfp_arithmetic(ip->value);
+                    EKALYNX_NEXT();
+                EKALYNX_CASE(write_flags) {
+                    const auto mask = ip->value;
+                    const auto v = regs[ip->b] & mask;
+                    nzcv = (nzcv & ~mask) | (v & 0xf0000000u);
+                    cpsr_low = (cpsr_low & ~mask) | (v & 0x0fffffffu);
+                    EKALYNX_NEXT();
+                }
                 EKALYNX_CASE(vmov_from)
-                    d = state_.fpu_registers[op.value];
-                    break;
+                    regs[ip->d] = state_.fpu_registers[ip->value];
+                    EKALYNX_NEXT();
                 EKALYNX_CASE(vmov_to)
-                    state_.fpu_registers[op.value] = d;
-                    break;
+                    state_.fpu_registers[ip->value] = regs[ip->d];
+                    EKALYNX_NEXT();
                 EKALYNX_CASE(vmov_pair_from)
-                    d = state_.fpu_registers[op.value];
-                    regs[op.a] = state_.fpu_registers[op.value + 1];
-                    break;
+                    regs[ip->d] = state_.fpu_registers[ip->value];
+                    regs[ip->a] = state_.fpu_registers[ip->value + 1];
+                    EKALYNX_NEXT();
                 EKALYNX_CASE(vmov_pair_to)
-                    state_.fpu_registers[op.value] = d;
-                    state_.fpu_registers[op.value + 1] = a;
-                    break;
+                    state_.fpu_registers[ip->value] = regs[ip->d];
+                    state_.fpu_registers[ip->value + 1] = regs[ip->a];
+                    EKALYNX_NEXT();
                 EKALYNX_CASE(widen_integer)
-                    convert_integer_to_double(state_.fpu_registers, op.value, op.b, op.flags);
-                    break;
+                    convert_integer_to_double(state_.fpu_registers, ip->value, ip->b, ip->flags);
+                    EKALYNX_NEXT();
                 EKALYNX_CASE(page_end)
-                    goto done;
-                EKALYNX_CASE(word_loop_entry)
+                    target = base + 4096u;
+                    goto chain_arm_target;
+                EKALYNX_CASE(word_loop_entry) {
+                    const auto& loop = slot->loops[ip->value];
+                    if (const auto iterations = run_word_loop_slow(loop, regs, remaining)) {
+                        const auto left = regs[loop.reverse_compare ? loop.limit : loop.counter];
+                        const auto right = regs[loop.reverse_compare ? loop.counter : loop.limit];
+                        nzcv = cmp_nzcv(left, right);
+                        remaining -= iterations * loop.length;
+                        if (regs[loop.counter] == regs[loop.limit])
+                            ip += loop.length;
+                        if (!remaining) [[unlikely]]
+                            goto done_at_ip;
+                        EKALYNX_DISPATCH();
+                    }
+                    if (!execute_word_loop_first_slow(loop.body[0], regs))
+                        goto done_at_ip;
+                    EKALYNX_NEXT();
+                }
                 EKALYNX_CASE(other) {
-                    const auto pc = base + 4 * index;
-                    retired_ = budget - remaining + 1;
-                    state_.cpsr = flags;
+                    const auto pc = base + 4u * static_cast<unsigned>(ip - ops);
+                    retired_ = budget - remaining + 1u;
+                    state_.cpsr = cpsr_low | nzcv;
                     state_.set_pc(pc);
-                    execute({ op.value, op.generic, op.cond }, pc, 4);
+                    execute({ ip->value, ip->generic, ip->cond }, pc, 4);
                     return;
                 }
                 EKALYNX_CASE(add_i)
-                    arithmetic.template operator()<add_i>(op);
-                    break;
-                EKALYNX_CASE(sub_i)
-                    d = a - op.value;
-                    break;
-                EKALYNX_CASE(sub_lsl)
-                    d = a - (regs[op.b] << op.shift);
-                    break;
-                EKALYNX_CASE(mul)
-                    d = a * regs[op.b];
-                    break;
-                EKALYNX_CASE(mla)
-                    d = a * regs[op.b] + regs[op.value];
-                    break;
-                EKALYNX_CASE(smull)
-                    multiply_long(op);
-                    break;
-                EKALYNX_CASE(adc_r)
-                    d = a + regs[op.b] + ((flags & C) != 0);
-                    break;
+                    regs[ip->d] = regs[ip->a] + ip->value;
+                    EKALYNX_NEXT();
                 EKALYNX_CASE(add_lsl)
-                    arithmetic.template operator()<add_lsl>(op);
-                    break;
+                    regs[ip->d] = regs[ip->a] + (regs[ip->b] << ip->shift);
+                    EKALYNX_NEXT();
+                EKALYNX_CASE(add_lsr)
+                    regs[ip->d] = regs[ip->a] + (regs[ip->b] >> ip->shift);
+                    EKALYNX_NEXT();
+                EKALYNX_CASE(add_asr)
+                    regs[ip->d] = regs[ip->a] + static_cast<std::uint32_t>(static_cast<std::int32_t>(regs[ip->b]) >> ip->shift);
+                    EKALYNX_NEXT();
+                EKALYNX_CASE(adds_i)
+                    regs[ip->d] = add_nzcv(regs[ip->a], ip->value, nzcv);
+                    EKALYNX_NEXT();
+                EKALYNX_CASE(adds_r)
+                    regs[ip->d] = add_nzcv(regs[ip->a], regs[ip->b], nzcv);
+                    EKALYNX_NEXT();
+                EKALYNX_CASE(sub_i)
+                    regs[ip->d] = regs[ip->a] - ip->value;
+                    EKALYNX_NEXT();
+                EKALYNX_CASE(subs_r)
+                    regs[ip->d] = sub_nzcv(regs[ip->a], regs[ip->b], nzcv);
+                    EKALYNX_NEXT();
+                EKALYNX_CASE(sub_lsl)
+                    regs[ip->d] = regs[ip->a] - (regs[ip->b] << ip->shift);
+                    EKALYNX_NEXT();
+                EKALYNX_CASE(rsb_i)
+                    regs[ip->d] = ip->value - regs[ip->a];
+                    EKALYNX_NEXT();
+                EKALYNX_CASE(rsb_lsl)
+                    regs[ip->d] = (regs[ip->b] << ip->shift) - regs[ip->a];
+                    EKALYNX_NEXT();
+                EKALYNX_CASE(mul)
+                    regs[ip->d] = regs[ip->a] * regs[ip->b];
+                    EKALYNX_NEXT();
+                EKALYNX_CASE(mla)
+                    regs[ip->d] = regs[ip->a] * regs[ip->b] + regs[ip->value];
+                    EKALYNX_NEXT();
+                EKALYNX_CASE(smull)
+                    multiply_long(*ip);
+                    EKALYNX_NEXT();
+                EKALYNX_CASE(adc_r)
+                    regs[ip->d] = regs[ip->a] + regs[ip->b] + ((nzcv >> 29) & 1u);
+                    EKALYNX_NEXT();
+                EKALYNX_CASE(and_lsl)
+                    regs[ip->d] = regs[ip->a] & (regs[ip->b] << ip->shift);
+                    EKALYNX_NEXT();
+                EKALYNX_CASE(and_lsr)
+                    regs[ip->d] = regs[ip->a] & (regs[ip->b] >> ip->shift);
+                    EKALYNX_NEXT();
+                EKALYNX_CASE(orr_i)
+                    regs[ip->d] = regs[ip->a] | ip->value;
+                    EKALYNX_NEXT();
                 EKALYNX_CASE(orr_lsl)
-                    arithmetic.template operator()<orr_lsl>(op);
-                    break;
+                    regs[ip->d] = regs[ip->a] | (regs[ip->b] << ip->shift);
+                    EKALYNX_NEXT();
+                EKALYNX_CASE(orr_lsr)
+                    regs[ip->d] = regs[ip->a] | (regs[ip->b] >> ip->shift);
+                    EKALYNX_NEXT();
+                EKALYNX_CASE(eor_i)
+                    regs[ip->d] = regs[ip->a] ^ ip->value;
+                    EKALYNX_NEXT();
+                EKALYNX_CASE(eor_lsl)
+                    regs[ip->d] = regs[ip->a] ^ (regs[ip->b] << ip->shift);
+                    EKALYNX_NEXT();
                 EKALYNX_CASE(subs_i)
-                    d = subtract(a, op.value, flags);
-                    break;
+                    regs[ip->d] = sub_nzcv(regs[ip->a], ip->value, nzcv);
+                    EKALYNX_NEXT();
                 EKALYNX_CASE(mov_i)
-                    d = op.value;
-                    break;
+                    regs[ip->d] = ip->value;
+                    EKALYNX_NEXT();
                 EKALYNX_CASE(mov_lsl)
-                    arithmetic.template operator()<mov_lsl>(op);
-                    break;
+                    regs[ip->d] = regs[ip->b] << ip->shift;
+                    EKALYNX_NEXT();
                 EKALYNX_CASE(mov_asr)
-                    d = static_cast<std::int32_t>(regs[op.b]) >> op.shift;
-                    break;
+                    regs[ip->d] = static_cast<std::int32_t>(regs[ip->b]) >> ip->shift;
+                    EKALYNX_NEXT();
+                EKALYNX_CASE(mov_asr_r) {
+                    const auto amount = regs[ip->a] & 255u;
+                    regs[ip->d] = static_cast<std::uint32_t>(static_cast<std::int32_t>(regs[ip->b]) >> std::min(amount, 31u));
+                    EKALYNX_NEXT();
+                }
                 EKALYNX_CASE(mov_lsr)
-                    d = regs[op.b] >> op.shift;
-                    break;
+                    regs[ip->d] = regs[ip->b] >> ip->shift;
+                    EKALYNX_NEXT();
+                EKALYNX_CASE(mov_lsr_r) {
+                    const auto amount = regs[ip->a] & 255u;
+                    regs[ip->d] = amount < 32u ? (regs[ip->b] >> amount) : 0u;
+                    EKALYNX_NEXT();
+                }
+                EKALYNX_CASE(mov_lsr_s) {
+                    const auto value = regs[ip->b];
+                    const auto amount = ip->shift;
+                    const auto result = value >> amount;
+                    regs[ip->d] = result;
+                    const auto carry = (value >> (amount - 1u)) & 1u;
+                    nzcv = (nzcv & V) | (result ? 0u : Z) | (carry << 29);
+                    EKALYNX_NEXT();
+                }
                 EKALYNX_CASE(rsbs_lsr)
-                    d = subtract(regs[op.b] >> op.shift, a, flags);
-                    break;
-                EKALYNX_CASE(cmp_branch)
+                    regs[ip->d] = sub_nzcv(regs[ip->b] >> ip->shift, regs[ip->a], nzcv);
+                    EKALYNX_NEXT();
                 EKALYNX_CASE(cmp_i)
-                EKALYNX_CASE(cmp_r) {
-                    const auto b = op.code == cmp_i ? op.value : regs[op.b];
-                    subtract(a, b, flags);
-                    if (op.code == cmp_branch && remaining > 1) {
-                        ++index;
-                        --remaining;
-                        if (passes(op.flags, flags)) {
-                            index += op.value - 1;
-                            if (index + 1 >= 1024) [[unlikely]]
-                                goto leave_page;
-                        }
+                    nzcv = cmp_nzcv(regs[ip->a], ip->value);
+                    EKALYNX_NEXT();
+                EKALYNX_CASE(cmn_i)
+                    nzcv = cmn_nzcv(regs[ip->a], ip->value);
+                    EKALYNX_NEXT();
+                EKALYNX_CASE(cmp_r)
+                    nzcv = cmp_nzcv(regs[ip->a], regs[ip->b]);
+                    EKALYNX_NEXT();
+                EKALYNX_CASE(cmp_lsl)
+                    nzcv = cmp_nzcv(regs[ip->a], regs[ip->b] << ip->shift);
+                    EKALYNX_NEXT();
+                EKALYNX_CASE(cmp_asr)
+                    nzcv = cmp_nzcv(regs[ip->a], static_cast<std::uint32_t>(static_cast<std::int32_t>(regs[ip->b]) >> ip->shift));
+                    EKALYNX_NEXT();
+                EKALYNX_CASE(cmp_branch) {
+                    nzcv = cmp_nzcv(regs[ip->a], regs[ip->b]);
+                    if (remaining == 1) {
+                        ++ip;
+                        remaining = 0;
+                        goto done_at_ip;
                     }
-                    break;
+                    remaining -= 2;
+                    if (passes(ip->flags, nzcv))
+                        EKALYNX_BRANCH_IDX(ip->aux);
+                    ip += 2;
+                    if (!remaining) [[unlikely]]
+                        goto done_at_ip;
+                    EKALYNX_DISPATCH();
+                }
+                EKALYNX_CASE(cmp_i_branch) {
+                    nzcv = cmp_nzcv(regs[ip->a], ip->value);
+                    if (remaining == 1) {
+                        ++ip;
+                        remaining = 0;
+                        goto done_at_ip;
+                    }
+                    remaining -= 2;
+                    if (passes(ip->flags, nzcv))
+                        EKALYNX_BRANCH_IDX(ip->aux);
+                    ip += 2;
+                    if (!remaining) [[unlikely]]
+                        goto done_at_ip;
+                    EKALYNX_DISPATCH();
+                }
+                EKALYNX_CASE(subs_i_branch) {
+                    regs[ip->d] = sub_nzcv(regs[ip->a], ip->value, nzcv);
+                    if (remaining == 1) {
+                        ++ip;
+                        remaining = 0;
+                        goto done_at_ip;
+                    }
+                    remaining -= 2;
+                    if (passes(ip->flags, nzcv))
+                        EKALYNX_BRANCH_IDX(ip->aux);
+                    ip += 2;
+                    if (!remaining) [[unlikely]]
+                        goto done_at_ip;
+                    EKALYNX_DISPATCH();
+                }
+                EKALYNX_CASE(tst_i_branch) {
+                    const auto result = regs[ip->a] & ip->value;
+                    const auto c_bit = (ip->flags & 0x80u) ? ((ip->value & N) ? C : 0u) : (nzcv & C);
+                    nzcv = (nzcv & V) | (result & N) | (result ? 0u : Z) | c_bit;
+                    if (remaining == 1) {
+                        ++ip;
+                        remaining = 0;
+                        goto done_at_ip;
+                    }
+                    remaining -= 2;
+                    if (passes(ip->flags & 0x0fu, nzcv))
+                        EKALYNX_BRANCH_IDX(ip->aux);
+                    ip += 2;
+                    if (!remaining) [[unlikely]]
+                        goto done_at_ip;
+                    EKALYNX_DISPATCH();
+                }
+                EKALYNX_CASE(lsrs_branch) {
+                    const auto value = regs[ip->b];
+                    const auto amount = ip->shift;
+                    const auto result = value >> amount;
+                    regs[ip->d] = result;
+                    const auto carry = (value >> (amount - 1u)) & 1u;
+                    nzcv = (nzcv & V) | (result ? 0u : Z) | (carry << 29);
+                    if (remaining == 1) {
+                        ++ip;
+                        remaining = 0;
+                        goto done_at_ip;
+                    }
+                    remaining -= 2;
+                    if (passes(ip->flags, nzcv))
+                        EKALYNX_BRANCH_IDX(ip->aux);
+                    ip += 2;
+                    if (!remaining) [[unlikely]]
+                        goto done_at_ip;
+                    EKALYNX_DISPATCH();
                 }
                 EKALYNX_CASE(and_i)
-                    d = a & op.value;
-                    break;
-                EKALYNX_CASE(tst_i)
+                    regs[ip->d] = regs[ip->a] & ip->value;
+                    EKALYNX_NEXT();
+                EKALYNX_CASE(tst_i) {
+                    const auto result = regs[ip->a] & ip->value;
+                    const auto c_bit = ip->flags ? ((ip->value & N) ? C : 0u) : (nzcv & C);
+                    nzcv = (nzcv & V) | (result & N) | (result ? 0u : Z) | c_bit;
+                    EKALYNX_NEXT();
+                }
+                EKALYNX_CASE(tst_r) {
+                    const auto result = regs[ip->a] & regs[ip->b];
+                    nzcv = (nzcv & (C | V)) | (result & N) | (result ? 0u : Z);
+                    EKALYNX_NEXT();
+                }
                 EKALYNX_CASE(ands_i) {
-                    const auto result = a & op.value;
-                    if (op.code == ands_i)
-                        d = result;
-                    flags = (flags & ~(N | Z)) | (result & N) | (result ? 0 : Z);
-                    if (op.flags)
-                        flags = (flags & ~C) | ((op.value & N) ? C : 0);
-                    break;
+                    const auto result = regs[ip->a] & ip->value;
+                    regs[ip->d] = result;
+                    const auto c_bit = ip->flags ? ((ip->value & N) ? C : 0u) : (nzcv & C);
+                    nzcv = (nzcv & V) | (result & N) | (result ? 0u : Z) | c_bit;
+                    EKALYNX_NEXT();
                 }
                 EKALYNX_CASE(call)
-                    regs[14] = base + 4 * index + 4;
-                    [[fallthrough]];
+                    regs[14] = ip->value;
+                    --remaining;
+                    EKALYNX_BRANCH_IDX(ip->aux);
                 EKALYNX_CASE(branch)
-                    index += op.value - 1;
-                    if (index + 1 >= 1024) [[unlikely]]
-                        goto leave_page;
-                    break;
-                EKALYNX_CASE(blx)
-                EKALYNX_CASE(bx)
-                EKALYNX_CASE(ldr_pc_literal)
+                    --remaining;
+                    EKALYNX_BRANCH_IDX(ip->aux);
+                EKALYNX_CASE(blx) {
+                    const auto dst = regs[ip->b];
+                    regs[14] = ip->value;
+                    --remaining;
+                    EKALYNX_BRANCH_ABS(dst);
+                }
+                EKALYNX_CASE(bx) {
+                    const auto dst = regs[ip->b];
+                    --remaining;
+                    EKALYNX_BRANCH_ABS(dst);
+                }
+                EKALYNX_CASE(ldr_pc_literal) {
+                    std::uint32_t dst;
+                    if (!transfer.template operator()<false, false>(ip->value, dst))
+                        goto done_at_ip;
+                    --remaining;
+                    EKALYNX_BRANCH_ABS(dst);
+                }
                 EKALYNX_CASE(ldr_pc_table) {
-                    auto target = regs[op.b];
-                    if (op.code == ldr_pc_literal || op.code == ldr_pc_table) {
-                        const auto offset = op.code == ldr_pc_table ? 8 + (target << op.shift) : op.value;
-                        if (!transfer.template operator()<false, false>(base + 4 * index + offset, target))
-                            goto done;
-                    }
-                    if (op.code == blx)
-                        regs[14] = base + 4 * index + 4;
-                    if (target & 1) {
-                        retired_ = budget - remaining + 1;
-                        state_.cpsr = flags | T;
-                        state_.set_pc(target & ~1u);
-                        return;
-                    }
-                    index = ((target - base) >> 2) - 1;
-                    if (index + 1 >= 1024) [[unlikely]]
-                        goto leave_page;
-                    break;
+                    std::uint32_t dst = regs[ip->b];
+                    if (!transfer.template operator()<false, false>(ip->value + (dst << ip->shift), dst))
+                        goto done_at_ip;
+                    --remaining;
+                    EKALYNX_BRANCH_ABS(dst);
                 }
-                EKALYNX_CASE(ldr_pair)
-                EKALYNX_CASE(ldr) {
-                    const auto updated = a + op.value;
-                    if (!transfer.template operator()<false, false>(updated, d))
-                        goto done;
-                    if (op.code == ldr_pair && remaining > 1) {
-                        const auto& second = ops[++index];
+                EKALYNX_CASE(ldr_lit) {
+                    if (!transfer.template operator()<false, false>(ip->value, regs[ip->d]))
+                        goto done_at_ip;
+                    EKALYNX_NEXT();
+                }
+                EKALYNX_CASE(ldr_pair) {
+                    if (!transfer.template operator()<false, false>(regs[ip->a] + ip->value, regs[ip->d]))
+                        goto done_at_ip;
+                    if (remaining == 1) {
+                        ++ip;
+                        remaining = 0;
+                        goto done_at_ip;
+                    }
+                    const auto& second = ip[1];
+                    if (!transfer.template operator()<false, false>(regs[second.a] + second.value, regs[second.d])) {
+                        ++ip;
                         --remaining;
-                        if (!transfer.template operator()<false, false>(regs[second.a] + second.value, regs[second.d]))
-                            goto done;
+                        goto done_at_ip;
                     }
-                    break;
+                    ip += 2;
+                    remaining -= 2;
+                    if (!remaining) [[unlikely]]
+                        goto done_at_ip;
+                    EKALYNX_DISPATCH();
                 }
-                EKALYNX_CASE(str) {
-                    const auto updated = a + op.value;
-                    if (!transfer.template operator()<true, false>(updated, d))
-                        goto done;
-                    break;
+                EKALYNX_CASE(ldr)
+                    if (!transfer.template operator()<false, false>(regs[ip->a] + ip->value, regs[ip->d]))
+                        goto done_at_ip;
+                    EKALYNX_NEXT();
+                EKALYNX_CASE(str)
+                    if (!transfer.template operator()<true, false>(regs[ip->a] + ip->value, regs[ip->d]))
+                        goto done_at_ip;
+                    EKALYNX_NEXT();
+                EKALYNX_CASE(ldrb)
+                    if (!transfer.template operator()<false, true>(regs[ip->a] + ip->value, regs[ip->d]))
+                        goto done_at_ip;
+                    EKALYNX_NEXT();
+                EKALYNX_CASE(ldrb_index) {
+                    auto shift_val = regs[ip->b];
+                    const auto shift_type = ip->flags & 3u;
+                    const auto shift_amt = ip->shift;
+                    if (shift_type == 0)
+                        shift_val <<= shift_amt;
+                    else if (shift_type == 1)
+                        shift_val = shift_amt ? (shift_val >> shift_amt) : 0u;
+                    else
+                        shift_val = static_cast<std::uint32_t>(static_cast<std::int32_t>(shift_val) >> (shift_amt ? shift_amt : 31u));
+                    const auto updated = regs[ip->a] + shift_val;
+                    auto* p = ptr.template operator()<false, 1u>(updated);
+                    if (!p)
+                        goto done_at_ip;
+                    regs[ip->d] = *p;
+                    if (ip->flags & 4u)
+                        regs[ip->a] = updated;
+                    EKALYNX_NEXT();
                 }
-                EKALYNX_CASE(ldrb) {
-                    const auto updated = a + op.value;
-                    if (!transfer.template operator()<false, true>(updated, d))
-                        goto done;
-                    break;
-                }
-                EKALYNX_CASE(strb) {
-                    const auto updated = a + op.value;
-                    if (!transfer.template operator()<true, true>(updated, d))
-                        goto done;
-                    break;
-                }
+                EKALYNX_CASE(strb)
+                    if (!transfer.template operator()<true, true>(regs[ip->a] + ip->value, regs[ip->d]))
+                        goto done_at_ip;
+                    EKALYNX_NEXT();
                 EKALYNX_CASE(ldrh)
-                    if (!halfword.template operator()<ldrh>(op))
-                        goto done;
-                    break;
+                    if (!halfword.template operator()<ldrh>(*ip))
+                        goto done_at_ip;
+                    EKALYNX_NEXT();
                 EKALYNX_CASE(ldrsh)
-                    if (!halfword.template operator()<ldrsh>(op))
-                        goto done;
-                    break;
+                    if (!halfword.template operator()<ldrsh>(*ip))
+                        goto done_at_ip;
+                    EKALYNX_NEXT();
+                EKALYNX_CASE(ldrsh_index)
+                    if (!halfword.template operator()<ldrsh_index>(*ip))
+                        goto done_at_ip;
+                    EKALYNX_NEXT();
+                EKALYNX_CASE(ldrsb_index)
+                    if (!halfword.template operator()<ldrsb_index>(*ip))
+                        goto done_at_ip;
+                    EKALYNX_NEXT();
                 EKALYNX_CASE(strh)
-                    if (!halfword.template operator()<strh>(op))
-                        goto done;
-                    break;
+                    if (!halfword.template operator()<strh>(*ip))
+                        goto done_at_ip;
+                    EKALYNX_NEXT();
                 EKALYNX_CASE(ldrh_index)
-                    if (!halfword.template operator()<ldrh_index>(op))
-                        goto done;
-                    break;
+                    if (!halfword.template operator()<ldrh_index>(*ip))
+                        goto done_at_ip;
+                    EKALYNX_NEXT();
                 EKALYNX_CASE(strh_index)
-                    if (!halfword.template operator()<strh_index>(op))
-                        goto done;
-                    break;
+                    if (!halfword.template operator()<strh_index>(*ip))
+                        goto done_at_ip;
+                    EKALYNX_NEXT();
                 EKALYNX_CASE(ldr_index) {
-                    const auto updated = a + (regs[op.b] << op.shift);
-                    if (!transfer.template operator()<false, false>(updated, d))
-                        goto done;
-                    if (op.flags)
-                        regs[op.a] = updated;
-                    break;
+                    const auto updated = regs[ip->a] + (regs[ip->b] << ip->shift);
+                    if (!transfer.template operator()<false, false>(updated, regs[ip->d]))
+                        goto done_at_ip;
+                    if (ip->flags)
+                        regs[ip->a] = updated;
+                    EKALYNX_NEXT();
                 }
                 EKALYNX_CASE(str_pair) {
-                    const auto updated = a + (regs[op.b] << op.shift);
+                    const auto updated = regs[ip->a] + (regs[ip->b] << ip->shift);
                     if (remaining > 1) {
-                        if (auto* dest = ptr(updated, 8, true)) {
-                            const std::uint32_t pair[] = { d, regs[op.value] };
+                        if (auto* dest = ptr.template operator()<true, 8u>(updated)) {
+                            const std::uint32_t pair[] = { regs[ip->d], regs[ip->value] };
                             std::memcpy(dest, pair, sizeof(pair));
-                            regs[op.a] = updated;
-                            ++index;
-                            --remaining;
-                            break;
+                            regs[ip->a] = updated;
+                            ip += 2;
+                            remaining -= 2;
+                            if (!remaining) [[unlikely]]
+                                goto done_at_ip;
+                            EKALYNX_DISPATCH();
                         }
                     }
-                    if (!transfer.template operator()<true, false>(updated, d))
-                        goto done;
-                    regs[op.a] = updated;
-                    break;
+                    if (!transfer.template operator()<true, false>(updated, regs[ip->d]))
+                        goto done_at_ip;
+                    regs[ip->a] = updated;
+                    EKALYNX_NEXT();
                 }
                 EKALYNX_CASE(str_index) {
-                    const auto updated = a + (regs[op.b] << op.shift);
-                    if (!transfer.template operator()<true, false>(updated, d))
-                        goto done;
-                    if (op.flags)
-                        regs[op.a] = updated;
-                    break;
+                    const auto updated = regs[ip->a] + (regs[ip->b] << ip->shift);
+                    if (!transfer.template operator()<true, false>(updated, regs[ip->d]))
+                        goto done_at_ip;
+                    if (ip->flags)
+                        regs[ip->a] = updated;
+                    EKALYNX_NEXT();
                 }
                 EKALYNX_CASE(ldrb_post) {
-                    const auto updated = a + op.value;
-                    if (!transfer.template operator()<false, true>(a, d))
-                        goto done;
-                    regs[op.a] = updated;
-                    break;
+                    const auto a = regs[ip->a];
+                    if (!transfer.template operator()<false, true>(a, regs[ip->d]))
+                        goto done_at_ip;
+                    regs[ip->a] = a + ip->value;
+                    EKALYNX_NEXT();
                 }
                 EKALYNX_CASE(strb_post) {
-                    const auto updated = a + op.value;
-                    if (!transfer.template operator()<true, true>(a, d))
-                        goto done;
-                    regs[op.a] = updated;
-                    break;
+                    const auto a = regs[ip->a];
+                    if (!transfer.template operator()<true, true>(a, regs[ip->d]))
+                        goto done_at_ip;
+                    regs[ip->a] = a + ip->value;
+                    EKALYNX_NEXT();
                 }
                 EKALYNX_CASE(ldr_post) {
-                    const auto updated = a + op.value;
-                    if (!transfer.template operator()<false, false>(a, d))
-                        goto done;
-                    regs[op.a] = updated;
-                    break;
+                    const auto a = regs[ip->a];
+                    if (!transfer.template operator()<false, false>(a, regs[ip->d]))
+                        goto done_at_ip;
+                    regs[ip->a] = a + ip->value;
+                    EKALYNX_NEXT();
                 }
                 EKALYNX_CASE(str_post) {
-                    const auto updated = a + op.value;
-                    if (!transfer.template operator()<true, false>(a, d))
-                        goto done;
-                    regs[op.a] = updated;
-                    break;
+                    const auto a = regs[ip->a];
+                    if (!transfer.template operator()<true, false>(a, regs[ip->d]))
+                        goto done_at_ip;
+                    regs[ip->a] = a + ip->value;
+                    EKALYNX_NEXT();
                 }
                 EKALYNX_CASE(ldm)
-                EKALYNX_CASE(stm) {
-                    const bool store = op.code == stm;
-                    auto* p = ptr(a + static_cast<std::int8_t>(op.flags), 4 * op.shift, store);
-                    if (!p)
-                        goto done;
-                    if (store && (op.value & 0x8000))
-                        regs[15] = base + 4 * index + 8;
-                    for (auto mask = op.value; mask; mask &= mask - 1, p += 4) {
-                        auto& r = regs[std::countr_zero(mask)];
-                        if (store)
-                            std::memcpy(p, &r, 4);
-                        else
-                            std::memcpy(&r, p, 4);
+                    if (!run_multiple.template operator()<false>())
+                        goto done_at_ip;
+                    if (ip->value & 0x8000u) {
+                        const auto dst = regs[15];
+                        --remaining;
+                        EKALYNX_BRANCH_ABS(dst);
                     }
-                    if (op.b)
-                        regs[op.a] = a + static_cast<std::int8_t>(op.b);
-                    if (!store && (op.value & 0x8000)) {
-                        const auto target = regs[15];
-                        if (target & 1) {
-                            retired_ = budget - remaining + 1;
-                            state_.cpsr = flags | T;
-                            state_.set_pc(target & ~1u);
-                            return;
-                        }
-                        index = ((target - base) >> 2) - 1;
-                        if (index + 1 >= 1024) [[unlikely]]
-                            goto leave_page;
-                    }
-                    break;
-                }
+                    EKALYNX_NEXT();
+                EKALYNX_CASE(stm)
+                    if (!run_multiple.template operator()<true>())
+                        goto done_at_ip;
+                    EKALYNX_NEXT();
                 default:
 #if defined(_MSC_VER)
                     __assume(0);
@@ -887,41 +1473,51 @@ namespace eka2l1::arm {
                     __builtin_unreachable();
 #endif
                 }
-#undef EKALYNX_CASE
+
+            chain_arm_target:
+                if (remaining && !stopped_.load(std::memory_order_relaxed)) {
+                    const auto next_page = target >> 12;
+                    const auto next_key = (std::uint64_t(asid_) << 21) | (next_page << 1);
+                    auto* next_slot = recent_[page_slot(next_page, false)];
+                    if (next_slot && next_slot->key == next_key && next_slot->arm_ops) [[likely]] {
+                        slot = next_slot;
+                        ops = next_slot->arm_ops.get();
+                        base = target & ~4095u;
+                        ip = ops + ((target & 4095u) >> 2);
+                        EKALYNX_DISPATCH();
+                    }
                 }
-            advance_arm:
-                ++index;
-                --remaining;
+                retired_ = budget - remaining;
+                state_.cpsr = cpsr_low | nzcv;
+                state_.set_pc(target);
+                return;
+
+#undef EKALYNX_BRANCH_ABS
+#undef EKALYNX_BRANCH_IDX
+#undef EKALYNX_CASE
+#undef EKALYNX_NEXT
+#undef EKALYNX_DISPATCH
+#if defined(__GNUC__)
+#undef EKALYNX_JUMP
+#endif
             }
-            goto done;
-        leave_page:
-            ++index;
-            --remaining;
-        done:
+        done_at_ip:
             retired_ = budget - remaining;
-            state_.cpsr = flags;
-            state_.set_pc(base + 4 * index);
+            state_.cpsr = cpsr_low | nzcv;
+            state_.set_pc(base + 4u * static_cast<unsigned>(ip - ops));
         }
 
-        void interpreter::run_thumb_page(std::uint32_t budget) {
+        EKALYNX_NOINLINE void interpreter::run_thumb_page(std::uint32_t budget) {
             const auto start = state_.get_pc();
             const auto base = start & ~4095u;
             auto& slot = lookup_page(base >> 12, true);
-            if (!slot.thumb_ops) {
-                auto& entry = tlb_.entries[(base >> 12) & r12l1::TLB_ENTRY_MASK];
-                if (entry.execute_addr != base)
+            const auto* ops = slot.thumb_ops.get();
+            if (!ops) {
+                ops = decode_thumb_page_table(slot, base);
+                if (!ops)
                     return;
-                slot.thumb_ops = std::make_unique_for_overwrite<thumb::op[]>(2048);
-                for (unsigned i = 0; i < 2048; ++i) {
-                    std::uint16_t bits;
-                    std::memcpy(&bits, entry.host_base + 2 * i, sizeof(bits));
-                    slot.thumb_ops[i] = thumb::decode(bits);
-                    if (i)
-                        thumb::fuse(slot.thumb_ops[i - 1], slot.thumb_ops[i]);
-                }
             }
             auto& regs = state_.cpu_registers;
-            const auto* ops = slot.thumb_ops.get();
             unsigned index = (start & 4095) >> 1;
             // Keep an incoming N=Z=1 representable until a guest ALU operation replaces both flags.
             std::int64_t nz = (state_.cpsr & N ? -(1ll << 32) : 0) + !(state_.cpsr & Z);
@@ -945,12 +1541,20 @@ namespace eka2l1::arm {
                 v = ((a ^ b) & (a ^ r)) >> 31;
                 return r;
             };
+            auto ptr_inline = [&]<bool Store, unsigned Size>(address addr) -> std::uint8_t* {
+                const auto& entry = (Store ? write_tlb_ : read_tlb_)[(addr >> 12) & 511u];
+                if (entry.tag != (addr & ~4095u))
+                    return nullptr;
+                if constexpr (Size != 1) {
+                    if ((addr & 4095u) > 4096u - Size)
+                        return nullptr;
+                }
+                return reinterpret_cast<std::uint8_t*>(entry.host_delta + addr);
+            };
             auto transfer = [&]<typename U, bool store>(address addr, unsigned dst) {
-                const auto& entry = tlb_.entries[(addr >> 12) & r12l1::TLB_ENTRY_MASK];
-                const auto offset = addr & 4095;
-                if ((store ? entry.write_addr : entry.read_addr) != (addr & ~4095u) || offset > 4096 - sizeof(U))
+                auto* ptr = ptr_inline.template operator()<store, sizeof(U)>(addr);
+                if (!ptr)
                     return false;
-                auto* ptr = entry.host_base + offset;
                 U value;
                 if constexpr (store) {
                     value = static_cast<U>(regs[dst]);
@@ -962,58 +1566,127 @@ namespace eka2l1::arm {
                 return true;
             };
             auto remaining = budget - retired_;
-            while (index < 2048 && remaining) {
-                const auto op = ops[index];
+            thumb::op op;
+            std::uint32_t lhs = 0;
+            unsigned rhs = 0;
+            std::uint32_t result = 0;
+            if (!remaining || index >= 2048u) [[unlikely]]
+                goto done;
+
+            {
                 using enum thumb::code;
-                auto lhs = regs[op.lhs];
-                const unsigned rhs = op.rhs;
-                std::uint32_t result;
-                switch (op.kind) {
-                case thumb::code::hint:
-                    goto advance;
-                case load_pair:
-                case load_move: {
+#if defined(__GNUC__)
+#define EKALYNX_THUMB_HANDLER(name) &&thumb_##name,
+                static const void* const thumb_handlers[] = { EKALYNX_THUMB_CODES(EKALYNX_THUMB_HANDLER) };
+#undef EKALYNX_THUMB_HANDLER
+#define THUMB_DISPATCH()                                                 \
+    do {                                                                 \
+        op = ops[index];                                                 \
+        lhs = regs[op.lhs];                                              \
+        rhs = op.rhs;                                                    \
+        const void* _h = thumb_handlers[static_cast<unsigned>(op.kind)]; \
+        asm volatile("" : "+r"(_h) : "i"(__COUNTER__));                  \
+        goto *_h;                                                        \
+    } while (0)
+#define THUMB_CASE(name) thumb_##name:
+#else
+                thumb::code kind = thumb::code::other;
+#define THUMB_DISPATCH()                \
+    do {                                \
+        op = ops[index];                \
+        lhs = regs[op.lhs];             \
+        rhs = op.rhs;                   \
+        kind = op.kind;                 \
+        goto thumb_dispatch_switch;     \
+    } while (0)
+#define THUMB_CASE(name) case thumb::code::name:
+#endif
+#define THUMB_NEXT()                                \
+    do {                                            \
+        ++index;                                    \
+        if (!--remaining) [[unlikely]]              \
+            goto done;                              \
+        THUMB_DISPATCH();                           \
+    } while (0)
+#define THUMB_NEXT_NZ(val)                          \
+    do {                                            \
+        const auto _v = (val);                      \
+        nz = static_cast<std::int32_t>(_v);         \
+        regs[op.dst] = _v;                          \
+        THUMB_NEXT();                               \
+    } while (0)
+#define THUMB_BRANCH()                              \
+    do {                                            \
+        if (index >= 2048u || !remaining) [[unlikely]] \
+            goto done;                              \
+        THUMB_DISPATCH();                           \
+    } while (0)
+
+                THUMB_DISPATCH();
+#if !defined(__GNUC__)
+            thumb_dispatch_switch:
+#endif
+                switch (
+#if defined(__GNUC__)
+                    op.kind
+#else
+                    kind
+#endif
+                ) {
+                THUMB_CASE(other)
+                    goto done;
+                THUMB_CASE(hint)
+                    THUMB_NEXT();
+                THUMB_CASE(load_pair) {
                     if (!transfer.template operator()<std::uint32_t, false>(lhs + 4 * rhs, op.dst))
                         goto done;
                     if (remaining == 1)
-                        goto advance;
+                        THUMB_NEXT();
                     const auto next = ops[++index];
                     --remaining;
-                    if (op.kind == load_move) {
-                        auto value = regs[next.lhs];
-                        regs[next.dst] = value;
-                        nz = static_cast<std::int32_t>(value);
-                    } else if (!transfer.template operator()<std::uint32_t, false>(
-                                   regs[next.lhs] + 4 * next.rhs, next.dst))
+                    if (!transfer.template operator()<std::uint32_t, false>(
+                            regs[next.lhs] + 4 * next.rhs, next.dst))
                         goto done;
-                    goto advance;
+                    THUMB_NEXT();
                 }
-                case shift_load_half: {
+                THUMB_CASE(load_move) {
+                    if (!transfer.template operator()<std::uint32_t, false>(lhs + 4 * rhs, op.dst))
+                        goto done;
+                    if (remaining == 1)
+                        THUMB_NEXT();
+                    const auto next = ops[++index];
+                    --remaining;
+                    auto value = regs[next.lhs];
+                    regs[next.dst] = value;
+                    nz = static_cast<std::int32_t>(value);
+                    THUMB_NEXT();
+                }
+                THUMB_CASE(shift_load_half) {
                     const auto shifted = lhs << rhs;
                     regs[op.dst] = shifted;
                     nz = static_cast<std::int32_t>(shifted);
                     c = (lhs >> (32 - rhs)) & 1;
                     if (remaining == 1)
-                        goto advance;
+                        THUMB_NEXT();
                     const auto next = ops[++index];
                     --remaining;
                     if (!transfer.template operator()<std::uint16_t, false>(regs[next.lhs] + regs[next.rhs], next.dst))
                         goto done;
-                    goto advance;
+                    THUMB_NEXT();
                 }
-                case store_add: {
+                THUMB_CASE(store_add) {
                     if (!transfer.template operator()<std::uint32_t, true>(lhs + 4 * rhs, op.dst))
                         goto done;
                     if (remaining == 1)
-                        goto advance;
+                        THUMB_NEXT();
                     const auto next = ops[++index];
                     --remaining;
                     const auto sum = add_flags(regs[next.lhs], regs[next.rhs]);
                     regs[next.dst] = sum;
                     nz = static_cast<std::int32_t>(sum);
-                    goto advance;
+                    THUMB_NEXT();
                 }
-                case mov_lsl:
+                THUMB_CASE(mov_lsl)
                     result = lhs;
                     if (remaining > 1) {
                         const auto amount = ops[++index].rhs;
@@ -1021,13 +1694,14 @@ namespace eka2l1::arm {
                         result <<= amount;
                         --remaining;
                     }
-                    break;
-                case cmp_branch: {
+                    THUMB_NEXT_NZ(result);
+                THUMB_CASE(cmp_branch) {
                     const auto right = regs[rhs];
                     result = sub_flags(lhs, right);
                     nz = static_cast<std::int32_t>(result);
                     if (remaining > 1) {
                         const auto branch = ops[++index];
+                        --remaining;
                         bool take;
                         switch (branch.dst >> 1) {
                         case 0:
@@ -1052,207 +1726,240 @@ namespace eka2l1::arm {
                             take = static_cast<std::int32_t>(lhs) > static_cast<std::int32_t>(right);
                             break;
                         }
-                        if (take != bool(branch.dst & 1))
-                            index += 1 + static_cast<std::int8_t>(branch.rhs);
-                        --remaining;
+                        if (take != bool(branch.dst & 1)) {
+                            index += 2 + static_cast<std::int8_t>(branch.rhs);
+                            --remaining;
+                            THUMB_BRANCH();
+                        }
                     }
-                    goto advance;
+                    THUMB_NEXT();
                 }
-                case mov_i:
-                    result = rhs;
-                    break;
-                case lsl:
+                THUMB_CASE(mov_i)
+                    THUMB_NEXT_NZ(rhs);
+                THUMB_CASE(lsl)
                     result = lhs << rhs;
                     if (rhs)
                         c = (lhs >> (32 - rhs)) & 1;
-                    break;
-                case lsr:
-                case asr:
-                    result = shift(lhs, op.kind == lsr ? 1 : 2, rhs, true, c);
-                    break;
-                case lsl_r:
-                case lsr_r:
-                case asr_r:
-                case ror: {
-                    unsigned type = op.kind == ror ? 3 : static_cast<unsigned>(op.kind) - static_cast<unsigned>(lsl_r);
-                    result = shift(lhs, type, regs[rhs] & 255, false, c);
-                    break;
-                }
-                case add_i:
+                    THUMB_NEXT_NZ(result);
+                THUMB_CASE(lsr)
+                    result = shift(lhs, 1, rhs, true, c);
+                    THUMB_NEXT_NZ(result);
+                THUMB_CASE(asr)
+                    result = shift(lhs, 2, rhs, true, c);
+                    THUMB_NEXT_NZ(result);
+                THUMB_CASE(lsl_r)
+                    result = shift(lhs, 0, regs[rhs] & 255, false, c);
+                    THUMB_NEXT_NZ(result);
+                THUMB_CASE(lsr_r)
+                    result = shift(lhs, 1, regs[rhs] & 255, false, c);
+                    THUMB_NEXT_NZ(result);
+                THUMB_CASE(asr_r)
+                    result = shift(lhs, 2, regs[rhs] & 255, false, c);
+                    THUMB_NEXT_NZ(result);
+                THUMB_CASE(ror)
+                    result = shift(lhs, 3, regs[rhs] & 255, false, c);
+                    THUMB_NEXT_NZ(result);
+                THUMB_CASE(add_i)
                     result = add_flags(lhs, rhs);
-                    break;
-                case sub_i:
+                    THUMB_NEXT_NZ(result);
+                THUMB_CASE(sub_i)
                     result = sub_flags(lhs, rhs);
-                    break;
-                case cmp_i:
+                    THUMB_NEXT_NZ(result);
+                THUMB_CASE(cmp_i)
                     nz = static_cast<std::int32_t>(sub_flags(lhs, rhs));
-                    goto advance;
-                case thumb::code::add:
+                    THUMB_NEXT();
+                THUMB_CASE(add)
                     result = add_flags(lhs, regs[rhs]);
-                    break;
-                case thumb::code::sub:
+                    THUMB_NEXT_NZ(result);
+                THUMB_CASE(sub)
                     result = sub_flags(lhs, regs[rhs]);
-                    break;
-                case cmp:
-                case cmp_high:
+                    THUMB_NEXT_NZ(result);
+                THUMB_CASE(cmp)
                     nz = static_cast<std::int32_t>(sub_flags(lhs, regs[rhs]));
-                    goto advance;
-                case adc: {
+                    THUMB_NEXT();
+                THUMB_CASE(cmp_high)
+                    nz = static_cast<std::int32_t>(sub_flags(lhs, regs[rhs]));
+                    THUMB_NEXT();
+                THUMB_CASE(adc) {
                     const auto right = regs[rhs];
                     result = lhs + right + c;
                     c = result < lhs || (c && result == lhs);
                     v = (~(lhs ^ right) & (lhs ^ result)) >> 31;
-                    break;
+                    THUMB_NEXT_NZ(result);
                 }
-                case sbc: {
+                THUMB_CASE(sbc) {
                     const auto right = regs[rhs];
                     result = lhs - right - !c;
                     c = lhs > right || (c && lhs == right);
                     v = ((lhs ^ right) & (lhs ^ result)) >> 31;
-                    break;
+                    THUMB_NEXT_NZ(result);
                 }
-                case neg:
+                THUMB_CASE(neg)
                     result = sub_flags(0, regs[rhs]);
-                    break;
-                case cmn:
+                    THUMB_NEXT_NZ(result);
+                THUMB_CASE(cmn)
                     nz = static_cast<std::int32_t>(add_flags(lhs, regs[rhs]));
-                    goto advance;
-                case mul:
+                    THUMB_NEXT();
+                THUMB_CASE(mul)
                     result = lhs * regs[rhs];
-                    break;
-                case bit_and:
+                    THUMB_NEXT_NZ(result);
+                THUMB_CASE(bit_and)
                     result = lhs & regs[rhs];
-                    break;
-                case tst:
+                    THUMB_NEXT_NZ(result);
+                THUMB_CASE(tst)
                     nz = static_cast<std::int32_t>(lhs & regs[rhs]);
-                    goto advance;
-                case bit_xor:
+                    THUMB_NEXT();
+                THUMB_CASE(bit_xor)
                     result = lhs ^ regs[rhs];
-                    break;
-                case bit_or:
+                    THUMB_NEXT_NZ(result);
+                THUMB_CASE(bit_or)
                     result = lhs | regs[rhs];
-                    break;
-                case mvn:
+                    THUMB_NEXT_NZ(result);
+                THUMB_CASE(mvn)
                     result = ~regs[rhs];
-                    break;
-                case bic:
+                    THUMB_NEXT_NZ(result);
+                THUMB_CASE(bic)
                     result = lhs & ~regs[rhs];
-                    break;
-                case mov:
+                    THUMB_NEXT_NZ(result);
+                THUMB_CASE(mov)
                     regs[op.dst] = regs[rhs];
-                    goto advance;
-                case add_high:
+                    THUMB_NEXT();
+                THUMB_CASE(add_high)
                     regs[op.dst] += regs[rhs];
-                    goto advance;
-                case adr:
+                    THUMB_NEXT();
+                THUMB_CASE(adr)
                     regs[op.dst] = (op.lhs == 15 ? (base + 2 * index + 4) & ~3u : lhs) + 4 * rhs;
-                    goto advance;
-                case sp_add:
+                    THUMB_NEXT();
+                THUMB_CASE(sp_add)
                     regs[13] += 4 * rhs;
-                    goto advance;
-                case sp_sub:
+                    THUMB_NEXT();
+                THUMB_CASE(sp_sub)
                     regs[13] -= 4 * rhs;
-                    goto advance;
-                case call_pair:
-                case call_arm_pair: {
+                    THUMB_NEXT();
+                THUMB_CASE(call_pair) {
                     const auto pc = base + 2 * index;
                     const auto high = static_cast<std::int32_t>(((op.lhs << 8) | rhs) << 21) >> 21;
                     regs[14] = pc + 4 + (static_cast<std::uint32_t>(high) << 12);
                     if (remaining == 1)
-                        goto advance;
+                        THUMB_NEXT();
                     const auto low = ops[index + 1];
                     const auto target = regs[14] + (((low.lhs << 8) | low.rhs) << 1);
                     regs[14] = (pc + 4) | 1;
                     remaining -= 2;
-                    if (op.kind == call_arm_pair) {
-                        retired_ = budget - remaining;
-                        commit();
-                        this->exchange(target & ~3u);
-                        return;
-                    }
                     index = (target - base) >> 1;
-                    continue;
+                    THUMB_BRANCH();
                 }
-                case call_hi:
+                THUMB_CASE(call_arm_pair) {
+                    const auto pc = base + 2 * index;
+                    const auto high = static_cast<std::int32_t>(((op.lhs << 8) | rhs) << 21) >> 21;
+                    regs[14] = pc + 4 + (static_cast<std::uint32_t>(high) << 12);
+                    if (remaining == 1)
+                        THUMB_NEXT();
+                    const auto low = ops[index + 1];
+                    const auto target = regs[14] + (((low.lhs << 8) | low.rhs) << 1);
+                    regs[14] = (pc + 4) | 1;
+                    remaining -= 2;
+                    retired_ = budget - remaining;
+                    commit();
+                    this->exchange(target & ~3u);
+                    return;
+                }
+                THUMB_CASE(call_hi)
                     regs[14] = base + 2 * index + 4 + (static_cast<std::uint32_t>((op.lhs << 8) | rhs) << 12);
                     if (op.lhs & 4)
                         regs[14] -= 1u << 23;
-                    goto advance;
-                case thumb::code::exchange:
-                case call_exchange:
-                case call_arm: {
-                    const auto target = op.kind == call_arm ? (regs[14] + (((op.lhs << 8) | rhs) << 1)) & ~3u : lhs;
-                    if (op.kind != thumb::code::exchange)
-                        regs[14] = (base + 2 * index + 2) | 1;
+                    THUMB_NEXT();
+                THUMB_CASE(exchange) {
+                    const auto target = lhs;
                     if (target & 1) {
-                        index = ((target - base) >> 1) - 1;
-                        goto advance;
+                        index = (target - base) >> 1;
+                        --remaining;
+                        THUMB_BRANCH();
                     }
                     retired_ = budget - remaining + 1;
                     commit();
                     this->exchange(target);
                     return;
                 }
-                case call_lo: {
+                THUMB_CASE(call_exchange) {
+                    const auto target = lhs;
+                    regs[14] = (base + 2 * index + 2) | 1;
+                    if (target & 1) {
+                        index = (target - base) >> 1;
+                        --remaining;
+                        THUMB_BRANCH();
+                    }
+                    retired_ = budget - remaining + 1;
+                    commit();
+                    this->exchange(target);
+                    return;
+                }
+                THUMB_CASE(call_arm) {
+                    const auto target = (regs[14] + (((op.lhs << 8) | rhs) << 1)) & ~3u;
+                    regs[14] = (base + 2 * index + 2) | 1;
+                    if (target & 1) {
+                        index = (target - base) >> 1;
+                        --remaining;
+                        THUMB_BRANCH();
+                    }
+                    retired_ = budget - remaining + 1;
+                    commit();
+                    this->exchange(target);
+                    return;
+                }
+                THUMB_CASE(call_lo) {
                     const auto target = regs[14] + (((op.lhs << 8) | rhs) << 1);
                     regs[14] = (base + 2 * index + 2) | 1;
-                    index = (target - base) / 2 - 1;
-                    goto advance;
+                    index = (target - base) >> 1;
+                    --remaining;
+                    THUMB_BRANCH();
                 }
-                case push_range:
-                case pop_range: {
-                    const bool load = op.kind == pop_range;
+                THUMB_CASE(push_range) {
                     const auto count = rhs >> 4, bytes = 4u * (count + op.dst);
-                    const auto address = load ? lhs : lhs - bytes;
-                    const auto offset = address & 4095;
-                    const auto& entry = tlb_.entries[(address >> 12) & r12l1::TLB_ENTRY_MASK];
-                    if ((load ? entry.read_addr : entry.write_addr) != (address & ~4095u) || offset + bytes > 4096)
+                    const auto address = lhs - bytes;
+                    auto* ptr = tlb_ptr(address, bytes, true);
+                    if (!ptr)
                         goto done;
-                    auto* ptr = entry.host_base + offset;
                     auto* low = regs.data() + (rhs & 7);
-                    regs[13] = load ? lhs + bytes : address;
-                    if (load) {
-                        transfer_low_registers<false>(ptr, low, count);
-                        if (op.dst) {
-                            std::uint32_t target;
-                            std::memcpy(&target, ptr + count * 4, 4);
-                            if (target & 1) {
-                                index = ((target - base) >> 1) - 1;
-                                goto advance;
-                            }
-                            retired_ = budget - remaining + 1;
-                            commit();
-                            this->exchange(target);
-                            return;
-                        }
-                    } else {
-                        transfer_low_registers<true>(ptr, low, count);
-                        if (op.dst)
-                            std::memcpy(ptr + count * 4, &regs[14], 4);
-                    }
-                    goto advance;
+                    regs[13] = address;
+                    transfer_low_registers<true>(ptr, low, count);
+                    if (op.dst)
+                        std::memcpy(ptr + count * 4, &regs[14], 4);
+                    THUMB_NEXT();
                 }
-                case multi_load:
-                case multi_store: {
-                    const bool stack = op.lhs == 13;
-                    const bool load = op.kind == multi_load;
-                    const unsigned mask = rhs | (op.dst << (load ? 15 : 14));
-                    const auto bytes = 4u * std::popcount(mask);
-                    const auto address = stack && !load ? lhs - bytes : lhs;
-                    const auto offset = address & 4095;
-                    const auto& entry = tlb_.entries[(address >> 12) & r12l1::TLB_ENTRY_MASK];
-                    if ((load ? entry.read_addr : entry.write_addr) != (address & ~4095u) || offset + bytes > 4096)
+                THUMB_CASE(pop_range) {
+                    const auto count = rhs >> 4, bytes = 4u * (count + op.dst);
+                    auto* ptr = tlb_ptr(lhs, bytes, false);
+                    if (!ptr)
                         goto done;
-                    auto* ptr = entry.host_base + offset;
-                    regs[op.lhs] = stack && !load ? address : lhs + bytes;
-                    for (auto pending = mask; pending; pending &= pending - 1, ptr += 4) {
-                        const auto r = std::countr_zero(pending);
-                        if (load)
-                            std::memcpy(&regs[r], ptr, 4);
-                        else
-                            std::memcpy(ptr, &regs[r], 4);
+                    auto* low = regs.data() + (rhs & 7);
+                    regs[13] = lhs + bytes;
+                    transfer_low_registers<false>(ptr, low, count);
+                    if (op.dst) {
+                        std::uint32_t target;
+                        std::memcpy(&target, ptr + count * 4, 4);
+                        if (target & 1) {
+                            index = (target - base) >> 1;
+                            --remaining;
+                            THUMB_BRANCH();
+                        }
+                        retired_ = budget - remaining + 1;
+                        commit();
+                        this->exchange(target);
+                        return;
                     }
-                    if (load && (mask & 0x8000)) {
+                    THUMB_NEXT();
+                }
+                THUMB_CASE(multi_load) {
+                    const unsigned mask = rhs | (op.dst << 15);
+                    const auto bytes = 4u * std::popcount(mask);
+                    auto* ptr = tlb_ptr(lhs, bytes, false);
+                    if (!ptr)
+                        goto done;
+                    regs[op.lhs] = lhs + bytes;
+                    for (auto pending = mask; pending; pending &= pending - 1, ptr += 4)
+                        std::memcpy(&regs[std::countr_zero(pending)], ptr, 4);
+                    if (mask & 0x8000) {
                         auto target = regs[15];
                         --remaining;
                         retired_ = budget - remaining;
@@ -1260,9 +1967,22 @@ namespace eka2l1::arm {
                         this->exchange(target);
                         return;
                     }
-                    goto advance;
+                    THUMB_NEXT();
                 }
-                case branch_cond: {
+                THUMB_CASE(multi_store) {
+                    const bool stack = op.lhs == 13;
+                    const unsigned mask = rhs | (op.dst << 14);
+                    const auto bytes = 4u * std::popcount(mask);
+                    const auto address = stack ? lhs - bytes : lhs;
+                    auto* ptr = tlb_ptr(address, bytes, true);
+                    if (!ptr)
+                        goto done;
+                    regs[op.lhs] = stack ? address : lhs + bytes;
+                    for (auto pending = mask; pending; pending &= pending - 1, ptr += 4)
+                        std::memcpy(ptr, &regs[std::countr_zero(pending)], 4);
+                    THUMB_NEXT();
+                }
+                THUMB_CASE(branch_cond) {
                     bool taken;
                     switch (op.dst >> 1) {
                     case 0:
@@ -1287,80 +2007,85 @@ namespace eka2l1::arm {
                         taken = !zero() && negative() == v;
                         break;
                     }
-                    if (taken != bool(op.dst & 1))
-                        index += 1 + static_cast<std::int8_t>(rhs);
-                    goto advance;
+                    if (taken != bool(op.dst & 1)) {
+                        index += 2 + static_cast<std::int8_t>(rhs);
+                        --remaining;
+                        THUMB_BRANCH();
+                    }
+                    THUMB_NEXT();
                 }
-                case branch:
-                    index += 1 + (static_cast<std::int32_t>(((op.lhs << 8) | rhs) << 21) >> 21);
-                    goto advance;
-                case ldr_pc:
-                    lhs = (base + 2 * index + 4) & ~3u;
-                    [[fallthrough]];
-                case ldr:
+                THUMB_CASE(branch)
+                    index += 2 + (static_cast<std::int32_t>(((op.lhs << 8) | rhs) << 21) >> 21);
+                    --remaining;
+                    THUMB_BRANCH();
+                THUMB_CASE(ldr_pc)
+                    if (!transfer.template operator()<std::uint32_t, false>(((base + 2 * index + 4) & ~3u) + 4 * rhs, op.dst))
+                        goto done;
+                    THUMB_NEXT();
+                THUMB_CASE(ldr)
                     if (!transfer.template operator()<std::uint32_t, false>(lhs + 4 * rhs, op.dst))
                         goto done;
-                    goto advance;
-                case str:
+                    THUMB_NEXT();
+                THUMB_CASE(str)
                     if (!transfer.template operator()<std::uint32_t, true>(lhs + 4 * rhs, op.dst))
                         goto done;
-                    goto advance;
-                case ldrb:
+                    THUMB_NEXT();
+                THUMB_CASE(ldrb)
                     if (!transfer.template operator()<std::uint8_t, false>(lhs + rhs, op.dst))
                         goto done;
-                    goto advance;
-                case strb:
+                    THUMB_NEXT();
+                THUMB_CASE(strb)
                     if (!transfer.template operator()<std::uint8_t, true>(lhs + rhs, op.dst))
                         goto done;
-                    goto advance;
-                case ldrh:
+                    THUMB_NEXT();
+                THUMB_CASE(ldrh)
                     if (!transfer.template operator()<std::uint16_t, false>(lhs + 2 * rhs, op.dst))
                         goto done;
-                    goto advance;
-                case strh:
+                    THUMB_NEXT();
+                THUMB_CASE(strh)
                     if (!transfer.template operator()<std::uint16_t, true>(lhs + 2 * rhs, op.dst))
                         goto done;
-                    goto advance;
-                case ldr_r:
+                    THUMB_NEXT();
+                THUMB_CASE(ldr_r)
                     if (!transfer.template operator()<std::uint32_t, false>(lhs + regs[rhs], op.dst))
                         goto done;
-                    goto advance;
-                case str_r:
+                    THUMB_NEXT();
+                THUMB_CASE(str_r)
                     if (!transfer.template operator()<std::uint32_t, true>(lhs + regs[rhs], op.dst))
                         goto done;
-                    goto advance;
-                case ldrb_r:
+                    THUMB_NEXT();
+                THUMB_CASE(ldrb_r)
                     if (!transfer.template operator()<std::uint8_t, false>(lhs + regs[rhs], op.dst))
                         goto done;
-                    goto advance;
-                case strb_r:
+                    THUMB_NEXT();
+                THUMB_CASE(strb_r)
                     if (!transfer.template operator()<std::uint8_t, true>(lhs + regs[rhs], op.dst))
                         goto done;
-                    goto advance;
-                case ldrh_r:
+                    THUMB_NEXT();
+                THUMB_CASE(ldrh_r)
                     if (!transfer.template operator()<std::uint16_t, false>(lhs + regs[rhs], op.dst))
                         goto done;
-                    goto advance;
-                case strh_r:
+                    THUMB_NEXT();
+                THUMB_CASE(strh_r)
                     if (!transfer.template operator()<std::uint16_t, true>(lhs + regs[rhs], op.dst))
                         goto done;
-                    goto advance;
-                case ldrsb_r:
+                    THUMB_NEXT();
+                THUMB_CASE(ldrsb_r)
                     if (!transfer.template operator()<std::int8_t, false>(lhs + regs[rhs], op.dst))
                         goto done;
-                    goto advance;
-                case ldrsh_r:
+                    THUMB_NEXT();
+                THUMB_CASE(ldrsh_r)
                     if (!transfer.template operator()<std::int16_t, false>(lhs + regs[rhs], op.dst))
                         goto done;
-                    goto advance;
+                    THUMB_NEXT();
                 default:
                     goto done;
                 }
-                nz = static_cast<std::int32_t>(result);
-                regs[op.dst] = result;
-            advance:
-                ++index;
-                --remaining;
+#undef THUMB_BRANCH
+#undef THUMB_NEXT_NZ
+#undef THUMB_NEXT
+#undef THUMB_CASE
+#undef THUMB_DISPATCH
             }
         done:
             retired_ = budget - remaining;
@@ -1621,17 +2346,23 @@ namespace eka2l1::arm {
                 const auto addr = multiple && (bits & (1u << 23)) ? base : updated;
                 const auto count = multiple ? vfp_payload_words(bits) : wide ? 2u : 1u;
                 auto* words = state_.fpu_registers.data() + first;
-                const auto& entry = tlb_.entries[(addr >> 12) & r12l1::TLB_ENTRY_MASK];
-                if (!(flags & 0x200) && (load ? entry.read_addr : entry.write_addr) == (addr & ~4095u)
-                    && (addr & 4095) + count * 4 <= 4096) {
-                    auto* host = entry.host_base + (addr & 4095);
-                    if (load)
-                        std::memcpy(words, host, 4 * count);
-                    else
-                        std::memcpy(host, words, 4 * count);
+                if (!(flags & 0x200)) {
+                    if (auto* host = tlb_ptr(addr, count * 4, !load)) {
+                        if (load)
+                            std::memcpy(words, host, 4 * count);
+                        else
+                            std::memcpy(host, words, 4 * count);
+                    } else {
+                        for (unsigned i = 0; i < count; ++i) {
+                            if (load)
+                                words[i] = memory<std::uint32_t>(addr + 4 * i, true);
+                            else
+                                memory<std::uint32_t>(addr + 4 * i, false, words[i]);
+                        }
+                    }
                 } else {
                     for (unsigned i = 0; i < count; ++i) {
-                        const auto lane = (wide && (flags & 0x200)) ? i ^ 1u : i;
+                        const auto lane = wide ? i ^ 1u : i;
                         if (load)
                             words[lane] = memory<std::uint32_t>(addr + 4 * i, true);
                         else
