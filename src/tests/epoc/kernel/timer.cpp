@@ -70,6 +70,11 @@ TEST_CASE("relative timers use the nominal global tick queue", "[timer]") {
     REQUIRE(timer_after_deadline(1000, 14625) == 15625);
     REQUIRE(timer_after_deadline(1000, 14626) == 31250);
     REQUIRE(timer_after_deadline(1000, 33000) == 46875);
+    REQUIRE(tick_timer_deadline(0, 25) == 15625);
+    REQUIRE(tick_timer_deadline(0, 32) == 15625);
+    REQUIRE(tick_timer_deadline(15600, 25) == 15625);
+    REQUIRE(tick_timer_deadline(15600, 32) == 31250);
+    REQUIRE(tick_timer_deadline(15625, 25) == 31250);
 }
 
 // us_exec.cpp: RTimer::AfterTicks(n) calls Exec::TimerAfter(..., -n).

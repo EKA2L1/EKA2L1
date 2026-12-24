@@ -208,7 +208,25 @@ namespace eka2l1::epoc {
 
     BRIDGE_FUNC(void, after, std::int32_t micro_secs, eka2l1::ptr<epoc::request_status> status) {
         kernel::thread *thr = kern->crr_thread();
-        thr->sleep_nof(status, micro_secs);
+        if (micro_secs <= 0) {
+            if (epoc::request_status *sts_real = status.get(thr->owning_process())) {
+                sts_real->set(epoc::error_none, kern->is_eka1());
+            }
+            thr->signal_request();
+            thr->yield();
+            return;
+        }
+        const std::uint64_t deadline = kernel::tick_timer_deadline(
+            kern->get_ntimer()->microseconds(), static_cast<std::uint64_t>(micro_secs));
+        thr->sleep_nof_until(status, deadline);
+    }
+
+    BRIDGE_FUNC(void, after_high_res, std::int32_t micro_secs, eka2l1::ptr<epoc::request_status> status) {
+        kernel::thread *thr = kern->crr_thread();
+        const std::uint32_t interval = micro_secs > 0 ? static_cast<std::uint32_t>(micro_secs) : 0u;
+        const std::uint64_t deadline = kernel::high_res_timer_deadline(
+            kern->get_ntimer()->microseconds(), interval);
+        thr->sleep_nof_until(status, deadline);
     }
 
     /****************************/
@@ -6152,7 +6170,7 @@ namespace eka2l1::epoc {
         BRIDGE_REGISTER(0x84, logical_channel_create),
         BRIDGE_REGISTER(0x85, timer_create),
         BRIDGE_REGISTER(0x86, timer_after_high_res), // Actually TimerHighRes
-        BRIDGE_REGISTER(0x87, after), // Actually AfterHighRes
+        BRIDGE_REGISTER(0x87, after_high_res),
         BRIDGE_REGISTER(0x88, change_notifier_create),
         BRIDGE_REGISTER(0x8D, thread_get_cpu_time),
         BRIDGE_REGISTER(0x9D, wait_dll_lock),
@@ -6360,7 +6378,7 @@ namespace eka2l1::epoc {
         BRIDGE_REGISTER(0x83, logical_channel_create),
         BRIDGE_REGISTER(0x84, timer_create),
         BRIDGE_REGISTER(0x85, timer_after_high_res), // Actually TimerHighRes
-        BRIDGE_REGISTER(0x86, after), // Actually AfterHighRes
+        BRIDGE_REGISTER(0x86, after_high_res),
         BRIDGE_REGISTER(0x87, change_notifier_create),
         BRIDGE_REGISTER(0x9C, wait_dll_lock),
         BRIDGE_REGISTER(0x9D, release_dll_lock),
@@ -6550,7 +6568,7 @@ namespace eka2l1::epoc {
         BRIDGE_REGISTER(0x82, logical_channel_create),
         BRIDGE_REGISTER(0x83, timer_create),
         BRIDGE_REGISTER(0x84, timer_after_high_res), // Actually TimerHighRes
-        BRIDGE_REGISTER(0x85, after), // Actually AfterHighRes
+        BRIDGE_REGISTER(0x85, after_high_res),
         BRIDGE_REGISTER(0x86, change_notifier_create),
         BRIDGE_REGISTER(0x9B, wait_dll_lock),
         BRIDGE_REGISTER(0x9C, release_dll_lock),

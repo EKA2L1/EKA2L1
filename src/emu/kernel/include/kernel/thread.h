@@ -368,6 +368,8 @@ namespace eka2l1 {
 
             bool sleep(std::uint32_t ussecs);
             bool sleep_nof(eka2l1::ptr<epoc::request_status> sts, std::uint32_t mssecs);
+            bool sleep_nof_until(eka2l1::ptr<epoc::request_status> sts, std::uint64_t deadline);
+            void yield();
 
             // A spin on an unchanged counter can sleep until the next tick.
             std::uint64_t poll_clock(std::uint32_t source, std::uint64_t value, std::uint32_t until_next_us);
