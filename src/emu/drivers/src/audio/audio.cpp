@@ -25,7 +25,9 @@
 #if EKA2L1_PLATFORM(IOS)
 #include <drivers/audio/backend/audiounit_ios/audio_audiounit_ios.h>
 #else
+#if !defined(__vita__)
 #include <drivers/audio/backend/cubeb/audio_cubeb.h>
+#endif
 #endif
 
 #if EKA2L1_PLATFORM(WIN32)
@@ -151,7 +153,11 @@ namespace eka2l1::drivers {
             // CoreAudio HAL code path, see drivers/.../audiounit_ios/.
             return std::make_unique<audiounit_ios_audio_driver>(initial_master_vol, preferred_midi_backend);
 #else
+#if defined(__vita__)
+            return nullptr;
+#else
             return std::make_unique<cubeb_audio_driver>(initial_master_vol, preferred_midi_backend);
+#endif
 #endif
         }
 

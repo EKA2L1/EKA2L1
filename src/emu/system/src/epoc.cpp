@@ -1,3 +1,19 @@
+
+#if defined(__vita__)
+#include <cstdio>
+
+static void vita_rom_trace(const char *msg) {
+    FILE *f = std::fopen("ux0:data/eka2l1/core.log", "a");
+    if (f) {
+        std::fprintf(f, "[ROM] %s\n", msg);
+        std::fflush(f);
+        std::fclose(f);
+    }
+}
+#else
+static void vita_rom_trace(const char *) {}
+#endif
+
 /*
  * Copyright (c) 2018 EKA2L1 Team.
  * 
@@ -710,7 +726,9 @@ namespace eka2l1 {
         , app_settings_(param.settings_)
         , cache_root_(param.cache_root_)
         , exit(false) {
-#if EKA2L1_ARCH(ARM)
+#if defined(__vita__)
+        cpu_type = arm_emulator_type::dyncom;
+#elif EKA2L1_ARCH(ARM)
         cpu_type = arm_emulator_type::r12l1;
 #elif EKA2L1_PLATFORM(IOS)
         // Legacy iOS configurations may still carry the desktop "dynarmic" default.
@@ -1189,7 +1207,9 @@ namespace eka2l1 {
             rom_fs_id_ = io_->add_filesystem(rom_fs);
         }
 
+        vita_rom_trace("Calling kernel map_rom");
         bool res1 = kern_->map_rom(romf_.header.rom_base, path);
+        vita_rom_trace("Kernel map_rom returned");
 
         if (!res1) {
             return false;
@@ -1251,6 +1271,7 @@ namespace eka2l1 {
     }
 
     bool system_impl::remount_device_drives() {
+        vita_rom_trace("Remounting device drives");
         bool remounted = false;
 
         for (const drive_number drv : DEVICE_DRIVES) {
@@ -1274,6 +1295,7 @@ namespace eka2l1 {
             remounted |= mount_device_drive(drv);
         }
 
+        vita_rom_trace("Device drive remount finished");
         return remounted;
     }
 
