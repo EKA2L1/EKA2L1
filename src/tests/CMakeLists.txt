@@ -65,6 +65,27 @@ add_test(
 )
 set_tests_properties(internet_connect PROPERTIES TIMEOUT 30 RUN_SERIAL TRUE)
 
+# A wrong command line has to end the frontend, even when no device is installed.
+# The frontend keeps its data under the home folder, so give it an empty one.
+# On Windows the data goes next to the executable instead, so skip it there.
+if (TARGET eka2l1_qt AND UNIX)
+    set(FRONTEND_TEST_HOME "${CMAKE_CURRENT_BINARY_DIR}/frontend_home")
+    file(MAKE_DIRECTORY "${FRONTEND_TEST_HOME}")
+
+    add_test(
+      NAME frontend_command_line_error
+      COMMAND eka2l1_qt --device no-such-device
+    )
+    set_tests_properties(frontend_command_line_error PROPERTIES
+        TIMEOUT 30
+        PASS_REGULAR_EXPRESSION "No installed device has the firmware code: no-such-device"
+        ENVIRONMENT "HOME=${FRONTEND_TEST_HOME};CFFIXED_USER_HOME=${FRONTEND_TEST_HOME};XDG_DATA_HOME=${FRONTEND_TEST_HOME};XDG_CONFIG_HOME=${FRONTEND_TEST_HOME}")
+
+    if (NOT APPLE)
+        set_property(TEST frontend_command_line_error APPEND PROPERTY ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
+    endif()
+endif()
+
 if (WIN32)
     # SDL2 and the other runtime DLLs are copied next to the frontend, which is
     # not where the test executable is built, so the loader has to be told.
