@@ -1,3 +1,7 @@
+#ifdef __vita__
+#include "backend/audio_vita.h"
+#endif
+
 /*
  * Copyright (c) 2020 EKA2L1 Team.
  * 
@@ -154,7 +158,8 @@ namespace eka2l1::drivers {
             return std::make_unique<audiounit_ios_audio_driver>(initial_master_vol, preferred_midi_backend);
 #else
 #if defined(__vita__)
-            return nullptr;
+            return std::make_unique<vita_audio_driver>(
+                initial_master_vol, preferred_midi_backend);
 #else
             return std::make_unique<cubeb_audio_driver>(initial_master_vol, preferred_midi_backend);
 #endif

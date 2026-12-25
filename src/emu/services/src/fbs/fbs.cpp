@@ -373,7 +373,13 @@ namespace eka2l1 {
                               "FbsLargeChunk",
                               0,
                               0,
+                              
+#if defined(__vita__)
+                              0x01000000,
+#else
                               (kern->get_epoc_version() >= epocver::epoc95) ? 0x08000000 : 0x06000000,
+#endif
+
                               prot_read_write,
                               kernel::chunk_type::normal,
                               kernel::chunk_access::global,

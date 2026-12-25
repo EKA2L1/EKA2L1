@@ -1469,6 +1469,20 @@ namespace eka2l1::hle {
 
         if (res == svc_funcs_.end()) {
             LOG_ERROR(KERNEL, "Unimplement system call: 0x{:X}!", svcnum);
+#ifdef __vita__
+            auto *cpu = kern_->get_cpu();
+
+            LOG_ERROR(KERNEL,
+                "[VITA SVC] id=0x{:X} PC=0x{:08X} LR=0x{:08X} SP=0x{:08X} CPSR=0x{:08X}",
+                svcnum, cpu->get_pc(), cpu->get_lr(),
+                cpu->get_reg(13), cpu->get_cpsr());
+
+            LOG_ERROR(KERNEL,
+                "[VITA SVC] R0=0x{:08X} R1=0x{:08X} R2=0x{:08X} R3=0x{:08X}",
+                cpu->get_reg(0), cpu->get_reg(1),
+                cpu->get_reg(2), cpu->get_reg(3));
+#endif
+
 
             kern_->unlock();
             return false;

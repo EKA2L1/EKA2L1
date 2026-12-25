@@ -1,3 +1,4 @@
+#include <cstdio>
 /* This file is part of the dynarmic project.
  * Copyright (c) 2016 MerryMage
  * SPDX-License-Identifier: 0BSD
@@ -24,16 +25,44 @@ namespace eka2l1::arm::r12l1 {
 
     template <typename V>
     std::vector<arm_matcher<V>> get_arm_decode_table() {
-        std::vector<arm_matcher<V>> table = {
-#define INST(fn, name, bitstring) decoder::detail<arm_matcher<V>>::get_matcher(&V::fn, name, bitstring),
-#include <cpu/12l1r/encoding/arm.inc>
-#undef INST
+
+        auto mark = [](const char *msg) {
+#ifdef __vita__
+            if (FILE *f = fopen(
+                    "ux0:data/eka2l1/core.log", "a")) {
+                fprintf(f, "[ARM-TABLE] %s\n", msg);
+                fclose(f);
+            }
+#endif
         };
 
-        // If a matcher has more bits in its mask it is more specific, so it should come first.
-        std::stable_sort(table.begin(), table.end(), [](const auto &matcher1, const auto &matcher2) {
-            return common::count_bit_set(matcher1.get_mask()) > common::count_bit_set(matcher2.get_mask());
-        });
+        mark("Creating vector");
+
+        std::vector<arm_matcher<V>> table;
+        table.reserve(512);
+
+        mark("Vector reserved");
+
+#define INST(fn, name, bitstring) \
+        mark(name); \
+        table.emplace_back( \
+            decoder::detail<arm_matcher<V>>::get_matcher( \
+                &V::fn, name, bitstring));
+#include <cpu/12l1r/encoding/arm.inc>
+#undef INST
+
+        mark("All matchers created");
+        mark("Before sorting");
+
+        std::stable_sort(table.begin(), table.end(),
+            [](const auto &matcher1, const auto &matcher2) {
+                return common::count_bit_set(
+                    matcher1.get_mask()) >
+                    common::count_bit_set(
+                    matcher2.get_mask());
+            });
+
+        mark("Sorting OK");
 
         return table;
     }

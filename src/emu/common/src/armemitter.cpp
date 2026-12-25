@@ -1,3 +1,17 @@
+
+#ifdef __vita__
+#include <psp2/kernel/sysmem.h>
+#include <cstddef>
+
+namespace eka2l1::common {
+    void vita_jit_sync(void *start, std::size_t size);
+}
+#endif
+
+#ifdef __vita__
+#include <psp2/kernel/sysmem.h>
+#include <cstdlib>
+#endif
 // Copyright (C) 2003 Dolphin Project.
 
 // This program is free software: you can redistribute it and/or modify
@@ -637,8 +651,17 @@ namespace eka2l1::common::armgen {
         last_cache_flush_end = code;
     }
 
-    void armx_emitter::flush_icache_section(std::uint8_t *start, std::uint8_t *end) {
-#if EKA2L1_PLATFORM(IOS)
+    
+void armx_emitter::flush_icache_section(std::uint8_t *start, std::uint8_t *end) {
+#if defined(__vita__)
+        if (end <= start)
+            return;
+
+        const auto size = end - start;
+
+        eka2l1::common::vita_jit_sync(start, size);
+
+#elif EKA2L1_PLATFORM(IOS)
         // Header file says this is equivalent to: sys_icache_invalidate(start, end - start);
         sys_cache_control(kCacheFunctionPrepareForExecution, start, end - start);
 #elif EKA2L1_PLATFORM(WIN32)

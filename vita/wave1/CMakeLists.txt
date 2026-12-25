@@ -1,6 +1,22 @@
 cmake_minimum_required(VERSION 3.16)
 project(eka_vita_core LANGUAGES C CXX)
 
+set(FLUXGL_ROOT "$ENV{HOME}/FluxGL" CACHE PATH "FluxGL source directory")
+
+if(NOT EXISTS "${FLUXGL_ROOT}/libvitaGL.a")
+    message(FATAL_ERROR "FluxGL library not found")
+endif()
+
+add_library(fluxgl_vita STATIC IMPORTED GLOBAL)
+
+set_target_properties(fluxgl_vita PROPERTIES
+    IMPORTED_LOCATION "${FLUXGL_ROOT}/libvitaGL.a"
+    INTERFACE_INCLUDE_DIRECTORIES "${FLUXGL_ROOT}/source"
+)
+
+include_directories(BEFORE "${FLUXGL_ROOT}/source")
+
+
 # Vita relocation compatibility
 set(CMAKE_POSITION_INDEPENDENT_CODE OFF)
 add_compile_options(-fno-pic -fno-pie)
@@ -172,7 +188,10 @@ add_subdirectory("${EMU}/services" "${CMAKE_BINARY_DIR}/emu_services")
 add_subdirectory("${EMU}/drivers" "${CMAKE_BINARY_DIR}/emu_drivers")
 
 # PS Vita CPU backend
-set(EKA2L1_CPU_DYNCOM_ONLY ON CACHE BOOL "" FORCE)
+
+set(ARCHITECTURE_ARM32 ON)
+set(EKA2L1_CPU_DYNCOM_ONLY OFF CACHE BOOL "" FORCE)
+
 
 # Real Capstone for PS Vita
 set(BUILD_SHARED_LIBS OFF CACHE BOOL "" FORCE)
@@ -227,6 +246,7 @@ target_link_libraries(eka_vita_core PRIVATE
     pthread
     SceDisplay_stub
     SceCtrl_stub
+    SceTouch_stub
     SceSysmem_stub
     SceProcessmgr_stub
     SceIofilemgr_stub
@@ -247,7 +267,7 @@ add_subdirectory("${EMU}/j2me"
 
 # Vita graphics dependencies
 target_link_libraries(drivers PRIVATE
-    vitaGL
+    fluxgl_vita
     SceGxm_stub
     SceDisplay_stub
     SceSysmem_stub
@@ -315,4 +335,14 @@ target_link_options(eka_vita_core PRIVATE
     "-Wl,--undefined=pthread_mutex_lock"
     "-Wl,--undefined=pthread_mutex_unlock"
     "-Wl,--undefined=pthread_setup"
+)
+
+# Wave 56.1: FluxGL display dependencies
+target_link_libraries(fluxgl_vita INTERFACE
+    SceDisplay_stub
+    SceGxm_stub
+    SceCommonDialog_stub
+    SceAppMgr_stub
+    SceSysmem_stub
+    SceKernelDmacMgr_stub
 )

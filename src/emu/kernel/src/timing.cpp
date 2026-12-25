@@ -1,3 +1,4 @@
+#include <cstdio>
 /*
  * Copyright (c) 2018 EKA2L1 Team.
  * 
@@ -113,6 +114,12 @@ namespace eka2l1 {
     }
 
     void ntimer::loop() {
+#ifdef __vita__
+        if (FILE *f = fopen("ux0:data/eka2l1/core.log", "a")) {
+            fprintf(f, "[TIMER] Thread started\\n");
+            fclose(f);
+        }
+#endif
         static const char *TIMING_THREAD_NAME = "Timing thread";
 
         common::set_thread_name(TIMING_THREAD_NAME);
@@ -168,10 +175,32 @@ namespace eka2l1 {
 
             // Copy under the lock: register_event may grow the vector meanwhile
             timed_callback callback = event_types_[evt.event_type].callback;
+            
+#if defined(__vita__)
+            LOG_TRACE(KERNEL,
+                "[VITA TIMER] name={} type={} late_us={}",
+                event_types_[evt.event_type].name,
+                evt.event_type,
+                global_timer - evt.event_time);
+#endif
             callback_running_ = true;
+
             unq.unlock();
 
             if (callback) {
+#ifdef __vita__
+                static unsigned long fired = 0;
+                ++fired;
+                if (fired <= 50 || fired % 1000 == 0) {
+                    if (FILE *f = fopen("ux0:data/eka2l1/core.log", "a")) {
+                        fprintf(f,
+                            "[TIMER] Fired #%lu type=%d now=%llu\\n",
+                            fired, evt.event_type,
+                            static_cast<unsigned long long>(global_timer));
+                        fclose(f);
+                    }
+                }
+#endif
                 callback(evt.event_user_data, static_cast<int>(global_timer - evt.event_time));
             }
 
@@ -197,6 +226,33 @@ namespace eka2l1 {
 
     void ntimer::schedule_event_at(std::uint64_t deadline, int event_type, std::uint64_t userdata) {
         const std::lock_guard<std::mutex> guard(lock_);
+
+#if defined(__vita__)
+        static const unsigned timer_scale = []() {
+            unsigned value = 1;
+
+            if (FILE *f = fopen(
+                    "ux0:data/eka2l1/timer_scale.txt", "r")) {
+                unsigned requested = 0;
+                if (fscanf(f, "%u", &requested) == 1 &&
+                    requested >= 1 && requested <= 4)
+                    value = requested;
+                fclose(f);
+            }
+
+            return value;
+        }();
+
+        if (timer_scale != 1 &&
+            event_type >= 0 &&
+            static_cast<std::size_t>(event_type) < event_types_.size() &&
+            event_types_[event_type].name == "TimerCallback") {
+
+            const auto now = teletimer_->microseconds();
+            const auto delay = deadline > now ? deadline - now : 0;
+            deadline = now + delay * timer_scale;
+        }
+#endif
 
         event evt;
 

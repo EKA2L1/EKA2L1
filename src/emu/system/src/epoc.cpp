@@ -1,3 +1,12 @@
+#ifdef __vita__
+#include <psp2/kernel/threadmgr.h>
+#endif
+#include <cstdio>
+#ifdef __vita__
+extern "C" void vita_debug_add_instructions(
+    unsigned long long count);
+#endif
+
 
 #if defined(__vita__)
 #include <cstdio>
@@ -274,14 +283,22 @@ namespace eka2l1 {
         }
 
         void setup_outsider() {
+            vita_rom_trace("Before init_services");
             service::init_services(parent_);
+            vita_rom_trace("init_services OK");
 
             // Try to set system language
+            vita_rom_trace("Before set_system_language");
             set_system_language(static_cast<language>(conf_->language));
+            vita_rom_trace("set_system_language OK");
+            vita_rom_trace("Before init_hal");
             epoc::init_hal(parent_);
+            vita_rom_trace("init_hal OK");
 
             // Initialize HLE finally
+            vita_rom_trace("Creating HLE dispatcher");
             dispatcher_ = std::make_unique<dispatch::dispatcher>(kern_.get(), timing_.get());
+            vita_rom_trace("HLE dispatcher OK");
             if (gdriver) {
                 dispatcher_->set_graphics_driver(gdriver);
             }
@@ -728,6 +745,20 @@ namespace eka2l1 {
         , exit(false) {
 #if defined(__vita__)
         cpu_type = arm_emulator_type::dyncom;
+
+        if (auto *f = std::fopen(
+                "ux0:data/eka2l1/jit.txt", "r")) {
+            std::fclose(f);
+            cpu_type = arm_emulator_type::r12l1;
+        }
+
+        if (auto *f = std::fopen(
+                "ux0:data/eka2l1/core.log", "a")) {
+            std::fprintf(f, "[CPU] Backend: %s\n",
+                cpu_type == arm_emulator_type::r12l1
+                    ? "R12L1 JIT" : "Dyncom");
+            std::fclose(f);
+        }
 #elif EKA2L1_ARCH(ARM)
         cpu_type = arm_emulator_type::r12l1;
 #elif EKA2L1_PLATFORM(IOS)
@@ -1117,6 +1148,30 @@ namespace eka2l1 {
 
         kernel::thread *to_run = kern_->crr_thread();
 
+#ifdef __vita__
+        static unsigned long vita_loops = 0;
+        static unsigned long vita_active = 0;
+        static unsigned long vita_idle = 0;
+        static unsigned long long vita_instructions = 0;
+
+        ++vita_loops;
+
+        if (to_run)
+            ++vita_active;
+        else
+            ++vita_idle;
+
+        if (vita_loops <= 10 || vita_loops % 10000 == 0) {
+            if (FILE *f = fopen("ux0:data/eka2l1/core.log", "a")) {
+                fprintf(f,
+                    "[SCHED] loops=%lu active=%lu idle=%lu instructions=%llu thread=%p\\n",
+                    vita_loops, vita_active, vita_idle,
+                    vita_instructions, static_cast<void *>(to_run));
+                fclose(f);
+            }
+        }
+#endif
+
 #ifdef ENABLE_SCRIPTING
         manager::scripts *scripter = get_scripts();
 #endif
@@ -1157,11 +1212,23 @@ namespace eka2l1 {
 #endif
             }
 
-            to_run->add_ticks(cpu->get_num_instruction_executed());
+            const auto executed = cpu->get_num_instruction_executed();
+
+#ifdef __vita__
+            vita_instructions += executed;
+            vita_debug_add_instructions(executed);
+#endif
+            to_run->add_ticks(executed);
         }
 
         if (!kern_->should_terminate()) {
             kern_->reschedule();
+
+#ifdef __vita__
+            if (!to_run && !kern_->crr_thread()) {
+                sceKernelDelayThread(1000);
+            }
+#endif
         } else {
             exit = true;
             return 0;
@@ -1752,18 +1819,28 @@ namespace eka2l1 {
             return;
         }
 
+        vita_rom_trace("[BOOT] Before adapt_svcs_to_rom");
         get_lib_manager()->adapt_svcs_to_rom();
+        vita_rom_trace("[BOOT] Returned adapt_svcs_to_rom");
+        vita_rom_trace("[BOOT] Before load_patch_libraries");
         get_lib_manager()->load_patch_libraries(eka2l1::host_path{runtime_resource_path(eka2l1::host_path{PATCH_FOLDER_PATH})});
+        vita_rom_trace("[BOOT] Returned load_patch_libraries");
+        vita_rom_trace("[BOOT] Before register_functions");
         dispatch::libraries::register_functions(kern_.get(), dispatcher_.get());
+        vita_rom_trace("[BOOT] Returned register_functions");
 
+        vita_rom_trace("[BOOT] Before init_services_post_bootup");
         service::init_services_post_bootup(parent_);
+        vita_rom_trace("[BOOT] Returned init_services_post_bootup");
 
 #ifdef ENABLE_SCRIPTING
         scripting_->import_all_modules();
 #endif
 
         // Start the bootload
+        vita_rom_trace("[BOOT] Before start_bootload");
         kern_->start_bootload();
+        vita_rom_trace("[BOOT] Returned start_bootload");
     }
 
     void system_impl::request_exit() {
@@ -1867,7 +1944,9 @@ namespace eka2l1 {
         const bool drives_remounted = remount_device_drives();
 
         // Setup outsiders
+        vita_rom_trace("Before setup_outsider");
         setup_outsider();
+        vita_rom_trace("setup_outsider OK");
 
         // The package registry lives on drive C, so a device with drives of its own
         // brings a different set of installed packages along.
