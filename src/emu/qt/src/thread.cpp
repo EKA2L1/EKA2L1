@@ -385,8 +385,10 @@ namespace eka2l1::desktop {
 
             if (state.should_emu_quit) {
                 // Notify the OS thread that is still sleeping, waiting for
-                // graphics sema to be freed.
+                // graphics sema to be freed. Without an installed device it
+                // waits for another try at stage two instead.
                 state.graphics_event.set();
+                state.init_event.set();
                 state.kill_event.set();
 
                 std::cout << err << std::endl;

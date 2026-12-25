@@ -245,17 +245,20 @@ bool app_specifier_option_handler(eka2l1::common::arg_parser *parser, void *user
             process_ptr pr = kern->spawn_new_process(guest_path::from_utf8(tokstr), common::utf8_to_ucs2(cmdlinestr));
 
             if (!pr) {
-                LOG_ERROR(FRONTEND_CMDLINE, "Unable to launch process: {}", tokstr);
-            } else {
-                pr->logon([emu](kernel::process *pr) {
-                    return emu->ui_main->get_process_exit_callback()(pr);
-                });
+                *err = "Unable to launch process: ";
+                *err += tokstr;
 
-                pr->run();
-
-                emu->app_launch_from_command_line = true;
-                emu->launched_app_name_ = eka2l1::filename(tokstr);
+                return false;
             }
+
+            pr->logon([emu](kernel::process *pr) {
+                return emu->ui_main->get_process_exit_callback()(pr);
+            });
+
+            pr->run();
+
+            emu->app_launch_from_command_line = true;
+            emu->launched_app_name_ = eka2l1::filename(tokstr);
 
             return true;
         }
@@ -281,7 +284,7 @@ bool app_specifier_option_handler(eka2l1::common::arg_parser *parser, void *user
             }
         }
 
-        *err = "No app name found with the name: {}";
+        *err = "No app name found with the name: ";
         *err += tokstr;
         *err += ". Make sure the name is right and try again.";
     }
@@ -467,6 +470,12 @@ bool device_set_option_handler(eka2l1::common::arg_parser *parser, void *userdat
             found = true;
             break;
         }
+    }
+
+    if (!found) {
+        *err = "No installed device has the firmware code: ";
+        *err += device;
+        *err += ". See list of devices with --listdevices.";
     }
 
     return found;
