@@ -68,6 +68,8 @@ set_tests_properties(internet_connect PROPERTIES TIMEOUT 30 RUN_SERIAL TRUE)
 # A wrong command line has to end the frontend, even when no device is installed.
 # The frontend keeps its data under the home folder, so give it an empty one.
 # On Windows the data goes next to the executable instead, so skip it there.
+# It only runs when ctest gets a configuration (-C), because a build of just the
+# unit tests, like the sanitisers job, has no frontend to start.
 if (TARGET eka2l1_qt AND UNIX)
     set(FRONTEND_TEST_HOME "${CMAKE_CURRENT_BINARY_DIR}/frontend_home")
     file(MAKE_DIRECTORY "${FRONTEND_TEST_HOME}")
@@ -75,13 +77,17 @@ if (TARGET eka2l1_qt AND UNIX)
     add_test(
       NAME frontend_command_line_error
       COMMAND eka2l1_qt --device no-such-device
+      CONFIGURATIONS Debug Release RelWithDebInfo MinSizeRel
     )
     set_tests_properties(frontend_command_line_error PROPERTIES
         TIMEOUT 30
         PASS_REGULAR_EXPRESSION "No installed device has the firmware code: no-such-device"
         ENVIRONMENT "HOME=${FRONTEND_TEST_HOME};CFFIXED_USER_HOME=${FRONTEND_TEST_HOME};XDG_DATA_HOME=${FRONTEND_TEST_HOME};XDG_CONFIG_HOME=${FRONTEND_TEST_HOME}")
 
-    if (NOT APPLE)
+    if (APPLE)
+        # The bundle has its own Qt, so its plugins must not come from another one.
+        set_property(TEST frontend_command_line_error APPEND PROPERTY ENVIRONMENT "QT_PLUGIN_PATH=")
+    else()
         set_property(TEST frontend_command_line_error APPEND PROPERTY ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
     endif()
 endif()
