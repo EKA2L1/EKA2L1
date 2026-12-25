@@ -2238,11 +2238,7 @@ glUniform1ui(pattern_bytes_loc_pen, bit_pattern);
                 if (list_queue.is_aborted())
                     break;
 
-                if (vita_debug_is_visible()) {
-                    vita_debug_render();
-                    context_->swap_buffers();
-                }
-
+                // Do not swap buffers without a new guest frame.
                 continue;
             }
 #else

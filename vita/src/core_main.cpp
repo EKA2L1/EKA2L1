@@ -40,7 +40,7 @@
 #include <common/path.h>
 
 extern "C" {
-    unsigned int _newlib_heap_size_user = 192 * 1024 * 1024;
+    unsigned int _newlib_heap_size_user = 128 * 1024 * 1024;
 }
 
 
