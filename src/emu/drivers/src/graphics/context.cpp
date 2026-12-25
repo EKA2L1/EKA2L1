@@ -59,7 +59,7 @@ namespace eka2l1::drivers::graphics {
                 0,
                 SCE_GXM_MULTISAMPLE_NONE
             );
-            vglApplyProfile(VGL_PROFILE_COMPAT);
+            vglApplyProfile(VGL_PROFILE_CACHED);
         }
 
         bool make_current() override {

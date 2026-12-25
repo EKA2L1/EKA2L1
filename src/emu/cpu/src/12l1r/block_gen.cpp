@@ -1,4 +1,7 @@
 #include <cstdio>
+#ifdef __vita__
+#include <psp2/kernel/processmgr.h>
+#endif
 /*
  * Copyright (c) 2020 EKA2L1 Team.
  * 
@@ -39,7 +42,13 @@
 namespace eka2l1::arm::r12l1 {
     
 #ifdef __vita__
-    static constexpr std::size_t MAX_CODE_SPACE_BYTES = common::MB(4);
+    static constexpr std::size_t MAX_CODE_SPACE_BYTES = common::MB(16);
+
+    static thread_local unsigned long long prof_blocks = 0;
+    static thread_local unsigned long long prof_flushes = 0;
+    static thread_local unsigned long long prof_compile_us = 0;
+    static thread_local unsigned long long prof_sync_us = 0;
+    static thread_local unsigned long long prof_last_us = 0;
 #else
     static constexpr std::size_t MAX_CODE_SPACE_BYTES = common::MB(32);
 #endif
@@ -346,6 +355,9 @@ namespace eka2l1::arm::r12l1 {
     }
 
     void dashixiong_block::flush_all() {
+#ifdef __vita__
+        ++prof_flushes;
+#endif
         clear_fast_dispatch();
 
         link_to_.clear();
@@ -823,6 +835,10 @@ namespace eka2l1::arm::r12l1 {
 
     translated_block *dashixiong_block::compile_new_block(core_state *state, const vaddress addr) {
 #ifdef __vita__
+        const auto prof_begin = sceKernelGetProcessTimeWide();
+        if (!prof_last_us)
+            prof_last_us = prof_begin;
+
         static unsigned block_count = 0;
         const bool report = ++block_count <= 2;
         unsigned inst_count = 0;
@@ -999,7 +1015,47 @@ namespace eka2l1::arm::r12l1 {
         mark("Before end_write");
         end_write();
         mark("Before cache sync");
+#ifdef __vita__
+        const auto prof_sync_begin = sceKernelGetProcessTimeWide();
+#endif
+
         flush_icache();
+
+#ifdef __vita__
+        const auto prof_end = sceKernelGetProcessTimeWide();
+
+        ++prof_blocks;
+        prof_compile_us += prof_end - prof_begin;
+        prof_sync_us += prof_end - prof_sync_begin;
+
+        if (prof_end - prof_last_us >= 5000000ULL) {
+            const double seconds =
+                (prof_end - prof_last_us) / 1000000.0;
+
+            if (FILE *f = fopen(
+                    "ux0:data/eka2l1/core.log", "a")) {
+                fprintf(f,
+                    "[JIT-PROF] interval=%.2fs blocks=%llu "
+                    "blocks/s=%.1f flushes=%llu "
+                    "compile_ms=%.2f sync_ms=%.2f "
+                    "free_KiB=%u\\n",
+                    seconds,
+                    prof_blocks,
+                    prof_blocks / seconds,
+                    prof_flushes,
+                    prof_compile_us / 1000.0,
+                    prof_sync_us / 1000.0,
+                    (unsigned)(get_space_left() / 1024));
+                fclose(f);
+            }
+
+            prof_blocks = 0;
+            prof_flushes = 0;
+            prof_compile_us = 0;
+            prof_sync_us = 0;
+            prof_last_us = prof_end;
+        }
+#endif
         mark("Cache sync OK");
 
         return block;

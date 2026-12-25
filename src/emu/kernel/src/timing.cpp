@@ -1,3 +1,8 @@
+#ifdef __vita__
+
+#include <psp2/kernel/cpu.h>
+#include <psp2/kernel/threadmgr/thread.h>
+#endif
 #include <cstdio>
 /*
  * Copyright (c) 2018 EKA2L1 Team.
@@ -114,6 +119,31 @@ namespace eka2l1 {
     }
 
     void ntimer::loop() {
+#ifdef __vita__
+
+    {
+        const auto tid = sceKernelGetThreadId();
+        const int before =
+            sceKernelGetThreadCpuAffinityMask(tid);
+        const int rc =
+            sceKernelChangeThreadCpuAffinityMask(
+                tid, SCE_KERNEL_CPU_MASK_USER_2);
+        const int after =
+            sceKernelGetThreadCpuAffinityMask(tid);
+
+        if (FILE *f = fopen(
+                "ux0:data/eka2l1/affinity.log", "a")) {
+            fprintf(f,
+                "[AFFINITY] TIMER before=0x%08X rc=0x%08X after=0x%08X\n",
+                (unsigned)before,
+                (unsigned)rc,
+                (unsigned)after);
+            fclose(f);
+        }
+    }
+
+#endif
+
 #ifdef __vita__
         if (FILE *f = fopen("ux0:data/eka2l1/core.log", "a")) {
             fprintf(f, "[TIMER] Thread started\\n");

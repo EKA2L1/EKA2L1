@@ -1,3 +1,6 @@
+
+#include <psp2/kernel/cpu.h>
+#include <psp2/kernel/threadmgr/thread.h>
 #include <pthread.h>
 #include <drivers/audio/audio.h>
 #include "font8x8_basic.h"
@@ -823,6 +826,27 @@ int main() {
 
             try {
                 trace("[OS] Worker started");
+    {
+        const auto tid = sceKernelGetThreadId();
+        const int before =
+            sceKernelGetThreadCpuAffinityMask(tid);
+        const int rc =
+            sceKernelChangeThreadCpuAffinityMask(
+                tid, SCE_KERNEL_CPU_MASK_USER_0);
+        const int after =
+            sceKernelGetThreadCpuAffinityMask(tid);
+
+        if (FILE *f = fopen(
+                "ux0:data/eka2l1/affinity.log", "a")) {
+            fprintf(f,
+                "[AFFINITY] JIT before=0x%08X rc=0x%08X after=0x%08X\n",
+                (unsigned)before,
+                (unsigned)rc,
+                (unsigned)after);
+            fclose(f);
+        }
+    }
+
 
                 if (FILE *f = fopen(
                         "ux0:data/eka2l1/jit.txt", "r")) {
@@ -1245,7 +1269,28 @@ if (app_loaded) {
 
 
 
-        trace("[GPU] Entering graphics run loop");
+        
+    {
+        const auto tid = sceKernelGetThreadId();
+        const int before =
+            sceKernelGetThreadCpuAffinityMask(tid);
+        const int rc =
+            sceKernelChangeThreadCpuAffinityMask(
+                tid, SCE_KERNEL_CPU_MASK_USER_1);
+        const int after =
+            sceKernelGetThreadCpuAffinityMask(tid);
+
+        if (FILE *f = fopen(
+                "ux0:data/eka2l1/affinity.log", "a")) {
+            fprintf(f,
+                "[AFFINITY] GRAPHICS before=0x%08X rc=0x%08X after=0x%08X\n",
+                (unsigned)before,
+                (unsigned)rc,
+                (unsigned)after);
+            fclose(f);
+        }
+    }
+trace("[GPU] Entering graphics run loop");
         graphics_driver->run();
         trace("[GPU] Graphics run loop returned");
 

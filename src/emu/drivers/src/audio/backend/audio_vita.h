@@ -1,5 +1,9 @@
 #pragma once
 
+#include <psp2/kernel/cpu.h>
+#include <psp2/kernel/threadmgr/thread.h>
+
+
 #include <drivers/audio/audio.h>
 #include <psp2/audioout.h>
 #include <algorithm>
@@ -24,6 +28,27 @@ class vita_output_stream final : public audio_output_stream {
     int port_ = -1;
 
     void render() {
+    {
+        const auto tid = sceKernelGetThreadId();
+        const int before =
+            sceKernelGetThreadCpuAffinityMask(tid);
+        const int rc =
+            sceKernelChangeThreadCpuAffinityMask(
+                tid, SCE_KERNEL_CPU_MASK_USER_2);
+        const int after =
+            sceKernelGetThreadCpuAffinityMask(tid);
+
+        if (FILE *f = fopen(
+                "ux0:data/eka2l1/affinity.log", "a")) {
+            fprintf(f,
+                "[AFFINITY] AUDIO before=0x%08X rc=0x%08X after=0x%08X\n",
+                (unsigned)before,
+                (unsigned)rc,
+                (unsigned)after);
+            fclose(f);
+        }
+    }
+
         std::vector<int16_t> buffer(frames * channels);
 
         const auto period = std::chrono::microseconds(
