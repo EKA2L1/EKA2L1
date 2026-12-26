@@ -1,3 +1,4 @@
+extern "C" void vita_profile_mark_jit();
 
 #include <psp2/kernel/cpu.h>
 #include <psp2/kernel/threadmgr/thread.h>
@@ -825,6 +826,7 @@ int main() {
             bool callback_registered = false;
 
             try {
+                vita_profile_mark_jit();
                 trace("[OS] Worker started");
     {
         const auto tid = sceKernelGetThreadId();
