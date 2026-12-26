@@ -46,6 +46,7 @@
 
 #include <services/applist/applist.h>
 
+#include <algorithm>
 #include <array>
 #include <atomic>
 #include <deque>
@@ -114,8 +115,8 @@ namespace eka2l1 {
     struct ngage_game_card_layout {
         host_path app_folder_to_run;
 
-        // Empty when the card holds a single folder.
-        host_path app_folder_to_unregister;
+        // Folders of the card that must not show up as an app beside the one that runs.
+        std::vector<host_path> app_folders_to_unregister;
 
         host_path app_folder_for_libs;
     };
@@ -1379,8 +1380,7 @@ namespace eka2l1 {
         std::unique_ptr<common::dir_iterator> apps_folder_ite = common::make_directory_iterator(system_apps_folder_path, "");
         apps_folder_ite->detail = true;
 
-        host_path specific_app;
-        host_path specific_app_2;
+        std::vector<host_path> app_folders;
 
         if (apps_folder_ite->is_valid()) {
             common::dir_entry app_folder_entry;
@@ -1391,36 +1391,47 @@ namespace eka2l1 {
                         (common::compare_ignore_case(app_folder_entry.name.c_str(), "Browser") == 0)) {
                         continue;
                     }
-                    if (!specific_app.empty()) {
-                        if (specific_app_2.empty()) {
-                            specific_app_2 = host_path(app_folder_entry.name);
-                        } else {
-                            return ngage_game_card_more_than_one_data_folder;
-                        }
-                    } else {
-                        specific_app = host_path(app_folder_entry.name);
-                    }
+                    app_folders.push_back(host_path(app_folder_entry.name));
                 }
             }
 
-            if (specific_app.empty()) {
+            if (app_folders.empty()) {
                 return ngage_game_card_no_game_data_folder;
             }
         } else {
             return ngage_game_card_no_game_data_folder;
         }
 
-        // Two folders are only ever the `<code>` and `<code>_1` builds of one title.
-        host_path base_app = specific_app;
+        const auto is_alternate_build = [](const host_path &name) { return std_string_ends_with(name.utf8(), "_1"); };
 
-        if (!specific_app_2.empty()) {
-            const bool app1_ends_with1 = std_string_ends_with(specific_app.utf8(), "_1");
-            const bool app2_ends_with1 = std_string_ends_with(specific_app_2.utf8(), "_1");
+        // Two games in two folders are only ever the `<code>` and `<code>_1` builds of one title.
+        const auto is_one_title = [&]() {
+            return (app_folders.size() == 1)
+                || ((app_folders.size() == 2) && (is_alternate_build(app_folders[0]) != is_alternate_build(app_folders[1])));
+        };
 
-            if (app1_ends_with1 == app2_ends_with1) {
+        std::vector<host_path> ignored_folders;
+
+        if (!is_one_title()) {
+            // Some card dumps carry a stub or a data folder next to the game. Only a folder with an application
+            // that loads is a game.
+            const auto first_ignored = std::stable_partition(app_folders.begin(), app_folders.end(),
+                [&](const host_path &name) { return ngage_app_image_loadable(system_apps_folder_path, name); });
+
+            ignored_folders.assign(first_ignored, app_folders.end());
+            app_folders.erase(first_ignored, app_folders.end());
+
+            if (!is_one_title()) {
                 return ngage_game_card_more_than_one_data_folder;
             }
+        }
 
+        host_path specific_app = app_folders[0];
+        host_path base_app = specific_app;
+
+        if (app_folders.size() == 2) {
+            host_path specific_app_2 = app_folders[1];
+            const bool app1_ends_with1 = is_alternate_build(specific_app);
             const host_path alternate_app = app1_ends_with1 ? specific_app : specific_app_2;
             base_app = app1_ends_with1 ? specific_app_2 : specific_app;
 
@@ -1434,6 +1445,8 @@ namespace eka2l1 {
                 specific_app = base_app;
                 specific_app_2 = alternate_app;
             }
+
+            ignored_folders.push_back(specific_app_2);
         }
 
         const host_path app_folder(eka2l1::add_path(system_apps_folder_path, specific_app + eka2l1::get_separator()));
@@ -1459,7 +1472,7 @@ namespace eka2l1 {
 
         if (layout_out) {
             layout_out->app_folder_to_run = specific_app;
-            layout_out->app_folder_to_unregister = specific_app_2;
+            layout_out->app_folders_to_unregister = ignored_folders;
             layout_out->app_folder_for_libs = base_app;
         }
 
@@ -1676,9 +1689,8 @@ namespace eka2l1 {
             return ngage_game_card_general_error;
         }
 
-        // Both builds carry the same app UID, so only one of them may stay registered.
-        if (!layout.app_folder_to_unregister.empty()) {
-            const host_path &drop = layout.app_folder_to_unregister;
+        // These carry the app UID of the game or no app at all, so only the game may stay registered.
+        for (const host_path &drop : layout.app_folders_to_unregister) {
             const host_path real_aif_remove = drive_e_path.resolve_guest(eka2l1::guest_path::from_utf8(host_path("\\apps\\").join(drop.join(drop + ".aif")).utf8()));
             common::remove(real_aif_remove);
         }
