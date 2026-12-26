@@ -1,4 +1,38 @@
 #ifdef __vita__
+#include <chrono>
+#include <cstdio>
+#include <atomic>
+namespace {
+using ProfileClock = std::chrono::steady_clock;
+using ProfileTime = ProfileClock::time_point;
+unsigned elapsed_us(ProfileTime start) {
+    return static_cast<unsigned>(std::chrono::duration_cast<std::chrono::microseconds>(
+        ProfileClock::now() - start).count());
+}
+thread_local bool jit_worker_thread = false;
+std::atomic<unsigned> jit_wait_us{0};
+struct GraphicsSample {
+    ProfileTime start = ProfileClock::now();
+    unsigned queue_us = 0, work_us = 0, swap_us = 0;
+    unsigned frames = 0, arrays = 0, indexed = 0, bitmaps = 0, reads = 0, finishes = 0;
+
+    void report() {
+        const auto span = elapsed_us(start);
+        if (span < 5000000u) return;
+        const auto wait = jit_wait_us.exchange(0);
+        if (auto *out = std::fopen("ux0:data/eka2l1/core.log", "a")) {
+            std::fprintf(out, "[GFX-PROF] span_us=%u queue_us=%u work_us=%u swap_us=%u jit_wait_us=%u frames=%u arrays=%u indexed=%u bitmaps=%u reads=%u finishes=%u\n",
+                span, queue_us, work_us, swap_us, wait, frames, arrays, indexed, bitmaps, reads, finishes);
+            std::fclose(out);
+        }
+        *this = GraphicsSample{};
+    }
+};
+GraphicsSample gfx_sample;
+}
+extern "C" void vita_profile_mark_jit() { jit_worker_thread = true; }
+#endif
+#ifdef __vita__
 extern "C" void vita_debug_render();
 extern "C" bool vita_debug_is_visible();
 #endif
@@ -2044,7 +2078,16 @@ glUniform1ui(pattern_bytes_loc_pen, bit_pattern);
 #ifdef __vita__
         vita_debug_render();
 #endif
+
+#ifdef __vita__
+            const auto swap_start = ProfileClock::now();
+#endif
         context_->swap_buffers();
+#ifdef __vita__
+            gfx_sample.swap_us += elapsed_us(swap_start);
+            ++gfx_sample.frames;
+#endif
+
 
         disp_hook_();
         finish(cmd.status_, 0);
@@ -2053,11 +2096,19 @@ glUniform1ui(pattern_bytes_loc_pen, bit_pattern);
     void ogl_graphics_driver::dispatch(command &cmd) {
         switch (cmd.opcode_) {
         case graphics_driver_finish:
+#ifdef __vita__
+            ++gfx_sample.finishes;
+#endif
+
             glFinish();
             finish(cmd.status_, 0);
             break;
 
-        case graphics_driver_draw_bitmap: {
+        case graphics_driver_draw_bitmap:
+#ifdef __vita__
+            ++gfx_sample.bitmaps;
+#endif
+ {
             draw_bitmap(cmd);
             break;
         }
@@ -2068,12 +2119,20 @@ glUniform1ui(pattern_bytes_loc_pen, bit_pattern);
             break;
         }
 
-        case graphics_driver_draw_indexed: {
+        case graphics_driver_draw_indexed:
+#ifdef __vita__
+            ++gfx_sample.indexed;
+#endif
+ {
             draw_indexed(cmd);
             break;
         }
 
         case graphics_driver_draw_array:
+#ifdef __vita__
+            ++gfx_sample.arrays;
+#endif
+
             draw_array(cmd);
             break;
 
@@ -2219,6 +2278,10 @@ glUniform1ui(pattern_bytes_loc_pen, bit_pattern);
             break;
 
         case graphics_driver_read_framebuffer:
+#ifdef __vita__
+            ++gfx_sample.reads;
+#endif
+
             read_framebuffer(cmd);
             break;
 
@@ -2231,8 +2294,11 @@ glUniform1ui(pattern_bytes_loc_pen, bit_pattern);
     void ogl_graphics_driver::run() {
         while (!should_stop) {
             #ifdef __vita__
+            const auto queue_start = ProfileClock::now();
             std::optional<command_list> list =
                 list_queue.pop(250000);
+            gfx_sample.queue_us += elapsed_us(queue_start);
+            if (!list) gfx_sample.report();
 
             if (!list) {
                 if (list_queue.is_aborted())
@@ -2253,11 +2319,20 @@ glUniform1ui(pattern_bytes_loc_pen, bit_pattern);
                 break;
             }
 
+
+#ifdef __vita__
+            const auto work_start = ProfileClock::now();
+#endif
             for (std::size_t i = 0; i < list->size_; i++) {
                 dispatch(list->base_[i]);
             }
 
             delete[] list->base_;
+#ifdef __vita__
+            gfx_sample.work_us += elapsed_us(work_start);
+            gfx_sample.report();
+#endif
+
         }
     }
 
@@ -2275,7 +2350,15 @@ glUniform1ui(pattern_bytes_loc_pen, bit_pattern);
             return;
         }
 
+
+#ifdef __vita__
+            const auto wait_start = jit_worker_thread ? ProfileClock::now() : ProfileTime{};
+#endif
         driver::wait_for(status);
+#ifdef __vita__
+            if (jit_worker_thread) jit_wait_us.fetch_add(elapsed_us(wait_start));
+#endif
+
     }
 
     std::string ogl_graphics_driver::get_active_upscale_shader() const {
