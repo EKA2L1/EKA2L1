@@ -4,13 +4,25 @@
 
 #pragma once
 
+
 #include <cstdint>
+#include <stdexcept>
+
+#ifdef __vita__
+#include <psp2/kernel/sysmem.h>
+#endif
+
 
 #include <common/algorithm.h>
 #include <common/log.h>
 #include <common/virtualmem.h>
 
 namespace eka2l1::common {
+#ifdef __vita__
+    void vita_jit_register(void *base, size_t size, SceUID uid);
+    void vita_jit_unregister(void *base);
+#endif
+
     // Everything that needs to generate code should inherit from this.
     // You get memory management for free, plus, you can use all emitter functions without
     // having to prefix them with gen-> or something similar.
@@ -66,7 +78,40 @@ namespace eka2l1::common {
 
         // Call this before you generate any code.
         void alloc_codespace(int size) {
+
+#ifdef __vita__
+            if (size <= 0 || size > 16 * 1024 * 1024)
+                throw std::runtime_error("Invalid Vita JIT size");
+
             region_size = size;
+
+            vm_uid_ = sceKernelAllocMemBlockForVM(
+                "EKA2L1JIT", region_size);
+
+            if (vm_uid_ < 0)
+                throw std::runtime_error("Vita JIT allocation failed");
+
+            void *base = nullptr;
+
+            if (sceKernelGetMemBlockBase(vm_uid_, &base) < 0
+                || !base) {
+                sceKernelFreeMemBlock(vm_uid_);
+                vm_uid_ = -1;
+                throw std::runtime_error("Vita JIT base failed");
+            }
+
+            if (sceKernelOpenVMDomain() < 0) {
+                sceKernelFreeMemBlock(vm_uid_);
+                vm_uid_ = -1;
+                throw std::runtime_error("Vita JIT domain failed");
+            }
+
+            region = static_cast<std::uint8_t *>(base);
+            vita_jit_register(region, region_size, vm_uid_);
+            T::set_code_pointer(region);
+#else
+            region_size = size;
+
             // The protection will be set to RW if PlatformIsWXExclusive.
             region = (std::uint8_t *)map_memory(region_size);
 
@@ -77,6 +122,7 @@ namespace eka2l1::common {
             }
 
             T::set_code_pointer(region);
+#endif
         }
 
         // Always clear code space with breakpoints, so that if someone accidentally executes
@@ -126,9 +172,19 @@ namespace eka2l1::common {
 
         // Call this when shutting down. Don't rely on the destructor, even though it'll do the job.
         void free_codespace() {
+
+#ifdef __vita__
+            if (vm_uid_ >= 0) {
+                vita_jit_unregister(region);
+                sceKernelFreeMemBlock(vm_uid_);
+                vm_uid_ = -1;
+            }
+#else
             change_protection(region, region_size, prot_read_write);
             decommit(region, region_size);
             unmap_memory(region, region_size);
+#endif
+
 
             region = nullptr;
             region_size = 0;
@@ -155,6 +211,11 @@ namespace eka2l1::common {
         }
 
     private:
+
+#ifdef __vita__
+        SceUID vm_uid_ = -1;
+#endif
         std::uint8_t *writeStart_;
+
     };
 }

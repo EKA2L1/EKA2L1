@@ -17,7 +17,9 @@
  * along with this program. If not, see <http://www.gnu.org/licenses/>.
  */
 
+#if !defined(__vita__)
 #include <drivers/input/backend/emu_controller_sdl2.h>
+#endif
 #include <drivers/input/emu_controller.h>
 
 namespace eka2l1 {
@@ -25,7 +27,11 @@ namespace eka2l1 {
         emu_controller_ptr new_emu_controller(controller_type ctl_type) {
             switch (ctl_type) {
             case controller_type::sdl2:
+#if defined(__vita__)
+                return nullptr;
+#else
                 return std::make_unique<emu_controller_sdl2>();
+#endif
             }
 
             return nullptr;

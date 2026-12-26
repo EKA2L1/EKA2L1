@@ -176,7 +176,40 @@ int get_core_count() {
 namespace eka2l1::common {
 
     // Detects the various cpu features
-    void cpu_info::detect() {
+    
+void cpu_info::detect() {
+#ifdef __vita__
+        HTT = false;
+        OS64bit = false;
+        CPU64bit = false;
+        Mode64bit = false;
+        vendor = VENDOR_ARM;
+
+        strcpy(cpu_string, "ARM Cortex-A9");
+        strcpy(brand_string, "PS Vita Cortex-A9");
+
+        num_cores = 3;
+
+        bARMv7 = true;
+        bSwp = true;
+        bHalf = true;
+        bThumb = true;
+        bFastMult = true;
+        bVFP = true;
+        bEDSP = true;
+        bThumbEE = false;
+        bNEON = true;
+        bVFPv3 = true;
+        bTLS = true;
+        bVFPv4 = false;
+        bIDIVa = false;
+        bIDIVt = false;
+        bFP = false;
+        bASIMD = false;
+
+        return;
+#endif
+
         // Set some defaults here
         HTT = false;
 #if EKA2L1_ARCH(ARM64)

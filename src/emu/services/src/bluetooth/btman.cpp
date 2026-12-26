@@ -42,11 +42,11 @@ namespace eka2l1 {
         socket_server *ssock = reinterpret_cast<socket_server *>(kern->get_by_name<service::server>(
             get_socket_server_name_by_epocver(kern->get_epoc_version())));
 
-        if (conf) {
+        if (conf && mid_) {
             mid_->device_name(common::utf8_to_ucs2(conf->device_display_name));
         }
 
-        if (ssock) {
+        if (ssock && mid_) {
             epoc::bt::add_bluetooth_stack_protocols(ssock, mid_.get(), is_oldarch());
         }
     }
@@ -57,7 +57,9 @@ namespace eka2l1 {
     }
 
     void btman_server::device_name(const std::u16string &new_name) {
-        mid_->device_name(new_name);
+        if (mid_) {
+            mid_->device_name(new_name);
+        }
     }
 
     bool btman_server::is_oldarch() {

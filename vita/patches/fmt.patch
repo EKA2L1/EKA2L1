@@ -1,0 +1,16 @@
+diff --git a/include/fmt/format-inl.h b/include/fmt/format-inl.h
+index a1e0166..ea0173c 100644
+--- a/include/fmt/format-inl.h
++++ b/include/fmt/format-inl.h
+@@ -1479,9 +1479,11 @@ template <typename F> auto getc_unlocked(F* f) -> decltype(_fgetc_nolock(f)) {
+ template <typename F = FILE, typename Enable = void>
+ struct has_flockfile : std::false_type {};
+ 
++#if !defined(__vita__)
+ template <typename F>
+ struct has_flockfile<F, void_t<decltype(flockfile(&std::declval<F&>()))>>
+     : std::true_type {};
++#endif // Vita flockfile
+ 
+ // A FILE wrapper. F is FILE defined as a template parameter to make system API
+ // detection work.

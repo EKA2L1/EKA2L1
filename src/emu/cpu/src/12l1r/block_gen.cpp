@@ -1,3 +1,7 @@
+#include <cstdio>
+#ifdef __vita__
+#include <psp2/kernel/processmgr.h>
+#endif
 /*
  * Copyright (c) 2020 EKA2L1 Team.
  * 
@@ -36,14 +40,62 @@
 #include <common/log.h>
 
 namespace eka2l1::arm::r12l1 {
+    
+#ifdef __vita__
+    static constexpr std::size_t MAX_CODE_SPACE_BYTES = common::MB(16);
+
+    static thread_local unsigned long long prof_blocks = 0;
+    static thread_local unsigned long long prof_flushes = 0;
+    static thread_local unsigned long long prof_compile_us = 0;
+    static thread_local unsigned long long prof_sync_us = 0;
+    static thread_local unsigned long long prof_last_us = 0;
+#else
     static constexpr std::size_t MAX_CODE_SPACE_BYTES = common::MB(32);
+#endif
+
 
     static translated_block *dashixiong_get_block_proxy(dashixiong_block *self, const vaddress addr) {
+#ifdef __vita__
+        static bool first = true;
+        if (first) {
+            first = false;
+            if (FILE *f = fopen("ux0:data/eka2l1/core.log", "a")) {
+                fprintf(f, "[JIT] Lookup entered PC=0x%08X\n",
+                    (unsigned)addr);
+                fclose(f);
+            }
+        }
+#endif
         return self->get_block(addr);
     }
 
     static translated_block *dashixiong_compile_new_block_proxy(dashixiong_block *self, core_state *state, const vaddress addr) {
-        return self->compile_new_block(state, addr);
+#ifdef __vita__
+        static bool first = true;
+        const bool report = first;
+        first = false;
+
+        if (report) {
+            if (FILE *f = fopen("ux0:data/eka2l1/core.log", "a")) {
+                fprintf(f, "[JIT] Compile entered PC=0x%08X\n",
+                    (unsigned)addr);
+                fclose(f);
+            }
+        }
+#endif
+
+        auto *result = self->compile_new_block(state, addr);
+
+#ifdef __vita__
+        if (report) {
+            if (FILE *f = fopen("ux0:data/eka2l1/core.log", "a")) {
+                fprintf(f, "[JIT] Compile returned block=%p\n",
+                    (void *)result);
+                fclose(f);
+            }
+        }
+#endif
+        return result;
     }
 
     static void emit_pc_flush_with_this_emitter(common::armgen::armx_emitter *emitter, const address current_pc) {
@@ -235,6 +287,10 @@ namespace eka2l1::arm::r12l1 {
 
         flush_lit_pool();
         end_write();
+
+#ifdef __vita__
+        flush_icache();
+#endif
     }
 
     translated_block *dashixiong_block::start_new_block(const vaddress addr) {
@@ -299,6 +355,9 @@ namespace eka2l1::arm::r12l1 {
     }
 
     void dashixiong_block::flush_all() {
+#ifdef __vita__
+        ++prof_flushes;
+#endif
         clear_fast_dispatch();
 
         link_to_.clear();
@@ -541,7 +600,93 @@ namespace eka2l1::arm::r12l1 {
         typedef void (*dispatch_func_type)(core_state * state);
         dispatch_func_type df = reinterpret_cast<dispatch_func_type>(dispatch_func_);
 
+#ifdef __vita__
+        static thread_local bool first_dispatch = true;
+        const bool report = first_dispatch;
+        first_dispatch = false;
+
+        if (report) {
+            if (FILE *f = fopen(
+                    "ux0:data/eka2l1/core.log", "a")) {
+                fprintf(f,
+                    "[JIT] First dispatch=%p state=%p guest_pc=0x%08X cpsr=0x%08X\\n",
+                    (void *)dispatch_func_, (void *)cstate,
+                    (unsigned)cstate->gprs_[15],
+                    (unsigned)cstate->cpsr_);
+                fclose(f);
+            }
+        }
+#endif
+
+#ifdef __vita__
+        if (report) {
+            if (FILE *f = fopen(
+                    "ux0:data/eka2l1/dispatcher.bin", "wb")) {
+                fwrite(dispatch_func_, 1, 256, f);
+                fclose(f);
+            }
+        }
+#endif
+
+
+#ifdef __vita__
+        static thread_local bool decoder_initialized = false;
+
+        if (!decoder_initialized) {
+            auto log_decoder = [](const char *msg) {
+                if (FILE *f = fopen(
+                        "ux0:data/eka2l1/core.log", "a")) {
+                    fprintf(f, "[JIT-DEC] %s\n", msg);
+                    fclose(f);
+                }
+            };
+
+            log_decoder("Preinitialization started");
+
+            log_decoder("Before VFP table");
+            auto vfp = decode_vfp<arm_translate_visitor>(
+                0xE31F0000u);
+            log_decoder("VFP table OK");
+
+            log_decoder("Before ARM table");
+            auto arm = decode_arm<arm_translate_visitor>(
+                0xE31F0000u);
+            log_decoder("ARM table OK");
+
+            if (arm) {
+                log_decoder(arm->get().get_name());
+            } else {
+                log_decoder("ARM instruction not matched");
+            }
+
+            log_decoder("Before Thumb16 table");
+            auto thumb16 =
+                decode_thumb16<thumb_translate_visitor>(
+                    static_cast<std::uint16_t>(0x2000));
+            log_decoder("Thumb16 table OK");
+
+            log_decoder("Before Thumb32 table");
+            auto thumb32 =
+                decode_thumb32<thumb_translate_visitor>(
+                    0xF3AF8000u);
+            log_decoder("Thumb32 table OK");
+
+            decoder_initialized = true;
+            log_decoder("All decoder tables ready");
+        }
+#endif
+
         df(cstate);
+
+#ifdef __vita__
+        if (report) {
+            if (FILE *f = fopen(
+                    "ux0:data/eka2l1/core.log", "a")) {
+                fprintf(f, "[JIT] First dispatch returned\\n");
+                fclose(f);
+            }
+        }
+#endif
     }
 
     void dashixiong_block::emit_cycles_count_add(const std::uint32_t num) {
@@ -689,15 +834,50 @@ namespace eka2l1::arm::r12l1 {
     }
 
     translated_block *dashixiong_block::compile_new_block(core_state *state, const vaddress addr) {
+#ifdef __vita__
+        const auto prof_begin = sceKernelGetProcessTimeWide();
+        if (!prof_last_us)
+            prof_last_us = prof_begin;
+
+        static unsigned block_count = 0;
+        const bool report = ++block_count <= 2;
+        unsigned inst_count = 0;
+
+        auto mark = [&](const char *msg) {
+            if (!report) return;
+            if (FILE *f = fopen(
+                    "ux0:data/eka2l1/core.log", "a")) {
+                fprintf(f, "[JIT-C] %s\n", msg);
+                fclose(f);
+            }
+        };
+
+        mark("Compiler started");
+        if (report) {
+            if (FILE *f = fopen(
+                    "ux0:data/eka2l1/core.log", "a")) {
+                fprintf(f, "[JIT-C] Free code space=%u\n",
+                    (unsigned)get_space_left());
+                fclose(f);
+            }
+        }
+#else
+        auto mark = [](const char *) {};
+#endif
+
 #if R12L1_ENABLE_FUZZ
         if (get_space_left() <= THRESHOLD_LEFT_TO_RESET_CACHE_FUZZ) {
 #else
         if (get_space_left() <= THRESHOLD_LEFT_TO_RESET_CACHE) {
 #endif
+            mark("Cache reset begin");
             flush_all();
+            mark("Cache reset OK");
         }
 
+        mark("Creating block");
         translated_block *block = start_new_block(addr);
+        mark("Block created");
         if (!block) {
             return nullptr;
         }
@@ -727,10 +907,14 @@ namespace eka2l1::arm::r12l1 {
 #if R12L1_ENABLE_FUZZ
         begin_write(1024);
 #else
+        mark("Before begin_write");
         begin_write(512);
+        mark("After begin_write");
 #endif
 
+        mark("Before PC emission");
         emit_pc_flush(addr);
+        mark("PC emission OK");
 
         // Emit the check if we should go outside and stop running
         // Check if we are out of cycles, set the should_break if we should stop and
@@ -750,7 +934,9 @@ namespace eka2l1::arm::r12l1 {
         set_cc(common::CC_AL);
 
         // Restore CPSR here.
+        mark("Before CPSR restore");
         visitor->emit_cpsr_restore_nzcvq();
+        mark("CPSR restore emitted");
 
         std::uint32_t inst = 0;
 
@@ -780,6 +966,18 @@ namespace eka2l1::arm::r12l1 {
             visitor->emit_fuzzing_execs(is_thumb ? (inst_size / 2) : 1);
 #endif
 
+#ifdef __vita__
+            if (report && ++inst_count <= 32) {
+                if (FILE *f = fopen(
+                        "ux0:data/eka2l1/core.log", "a")) {
+                    fprintf(f,
+                        "[JIT-C] PC=%08X opcode=%08X\n",
+                        (unsigned)(addr + block->size_),
+                        (unsigned)inst);
+                    fclose(f);
+                }
+            }
+#endif
             if (is_thumb) {
                 if (inst_size == THUMB_INST_SIZE_THUMB32) {
                     if (auto decoder = decode_thumb32<thumb_translate_visitor>(inst)) {
@@ -810,10 +1008,55 @@ namespace eka2l1::arm::r12l1 {
             visitor->cycle_next(inst_size);
         } while (should_continue);
 
+        mark("Finalizing block");
         visitor->finalize();
+        mark("Finalize OK");
 
+        mark("Before end_write");
         end_write();
+        mark("Before cache sync");
+#ifdef __vita__
+        const auto prof_sync_begin = sceKernelGetProcessTimeWide();
+#endif
+
         flush_icache();
+
+#ifdef __vita__
+        const auto prof_end = sceKernelGetProcessTimeWide();
+
+        ++prof_blocks;
+        prof_compile_us += prof_end - prof_begin;
+        prof_sync_us += prof_end - prof_sync_begin;
+
+        if (prof_end - prof_last_us >= 5000000ULL) {
+            const double seconds =
+                (prof_end - prof_last_us) / 1000000.0;
+
+            if (FILE *f = fopen(
+                    "ux0:data/eka2l1/core.log", "a")) {
+                fprintf(f,
+                    "[JIT-PROF] interval=%.2fs blocks=%llu "
+                    "blocks/s=%.1f flushes=%llu "
+                    "compile_ms=%.2f sync_ms=%.2f "
+                    "free_KiB=%u\\n",
+                    seconds,
+                    prof_blocks,
+                    prof_blocks / seconds,
+                    prof_flushes,
+                    prof_compile_us / 1000.0,
+                    prof_sync_us / 1000.0,
+                    (unsigned)(get_space_left() / 1024));
+                fclose(f);
+            }
+
+            prof_blocks = 0;
+            prof_flushes = 0;
+            prof_compile_us = 0;
+            prof_sync_us = 0;
+            prof_last_us = prof_end;
+        }
+#endif
+        mark("Cache sync OK");
 
         return block;
     }

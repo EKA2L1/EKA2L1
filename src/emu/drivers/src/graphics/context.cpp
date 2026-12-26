@@ -20,6 +20,10 @@
 #include <drivers/graphics/context.h>
 #include <common/platform.h>
 
+#if defined(__vita__)
+#include <vitaGL.h>
+#endif
+
 #if EKA2L1_PLATFORM(WIN32)
 #include "backend/context_wgl.h"
 #elif EKA2L1_PLATFORM(IOS)
@@ -34,11 +38,70 @@
 #endif
 
 namespace eka2l1::drivers::graphics {
+
+#if defined(__vita__)
+    class gl_context_vita final : public gl_context {
+    public:
+        gl_context_vita() {
+            m_opengl_mode = mode::opengl_es;
+            m_backbuffer_width = 960;
+            m_backbuffer_height = 544;
+
+            vglSetCircularPoolSize(8 * 1024 * 1024);
+
+            vglInitWithCustomSizes(
+                8 * 1024 * 1024,
+                960,
+                544,
+                8 * 1024 * 1024,
+                32 * 1024 * 1024,
+                16 * 1024 * 1024,
+                0,
+                SCE_GXM_MULTISAMPLE_NONE
+            );
+            vglApplyProfile(VGL_PROFILE_CACHED);
+        }
+
+        bool make_current() override {
+            return true;
+        }
+
+        bool clear_current() override {
+            return true;
+        }
+
+        void swap_buffers() override {
+            vglSwapBuffers(GL_FALSE);
+        }
+
+        void update(std::uint32_t width,
+                    std::uint32_t height) override {
+            m_backbuffer_width = 960;
+            m_backbuffer_height = 544;
+        }
+
+        void set_swap_interval(std::int32_t interval) override {
+            (void)interval;
+        }
+
+        bool is_headless() const override {
+            return false;
+        }
+
+        std::unique_ptr<gl_context>
+        create_shared_context() override {
+            return nullptr;
+        }
+    };
+#endif
+
     const std::array<std::pair<int, int>, 11> gl_context::s_desktop_opengl_versions = {
         {{4, 6}, {4, 5}, {4, 4}, {4, 3}, {4, 2}, {4, 1}, {4, 0}, {3, 3}, {3, 2}, {3, 1}, {3, 0} }};
 
     std::unique_ptr<gl_context> make_gl_context(const drivers::window_system_info &system_info, const bool stereo, const bool core) {
-#if EKA2L1_PLATFORM(WIN32)
+#if defined(__vita__)
+        return std::make_unique<gl_context_vita>();
+#elif EKA2L1_PLATFORM(WIN32)
         return std::make_unique<gl_context_wgl>(system_info, stereo, core);
 #elif EKA2L1_PLATFORM(IOS)
         return std::make_unique<gl_context_eagl>(system_info, stereo, core);

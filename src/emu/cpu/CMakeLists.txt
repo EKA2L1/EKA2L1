@@ -112,9 +112,16 @@ if (NOT EKA2L1_DYNCOM_VFP_TRACE)
     target_compile_definitions(cpu PRIVATE EKA2L1_DYNCOM_DISABLE_VFP_TRACE=1)
 endif()
 
-if (ARCHITECTURE_ARM32)
-    target_sources(cpu PRIVATE ${SOURCE_12L1R})
-    target_link_libraries(cpu PRIVATE Catch2)
+if (ARCHITECTURE_ARM32 AND NOT EKA2L1_CPU_DYNCOM_ONLY)
+
+    if (EKA2L1_VITA)
+        list(FILTER SOURCE_12L1R EXCLUDE REGEX "/tests/")
+        target_sources(cpu PRIVATE ${SOURCE_12L1R})
+    else()
+        target_sources(cpu PRIVATE ${SOURCE_12L1R})
+        target_link_libraries(cpu PRIVATE Catch2)
+    endif()
+
 elseif ((EKA2L1_IOS AND NOT EKA2L1_IOS_DYNARMIC) OR EKA2L1_CPU_DYNCOM_ONLY)
     # iOS builds without EKA2L1_IOS_DYNARMIC run the dyncom interpreter only.
     # This is the App Store / TestFlight configuration: no JIT code is

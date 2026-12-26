@@ -69,7 +69,9 @@ namespace eka2l1::config {
 
     app_settings::app_settings(config::state *conf)
         : conf_(conf) {
+#if !defined(__vita__)
         load_all_settings();
+#endif
     }
 
     app_setting *app_settings::get_setting(const epoc::uid app_uid) {

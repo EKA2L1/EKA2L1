@@ -1,3 +1,4 @@
+#include <cstdio>
 /*
  * Copyright (c) 2019 EKA2L1 Team
  * 
@@ -23,6 +24,16 @@
 #include <services/window/screen.h>
 
 #include <cassert>
+
+
+#if defined(__vita__)
+static void vita_ws_trace(const char *event, const void *driver) {
+    if (FILE *f = fopen("ux0:data/eka2l1/core.log", "a")) {
+        fprintf(f, "[WS SCHED] %s driver=%p\n", event, driver);
+        fclose(f);
+    }
+}
+#endif
 
 namespace eka2l1::epoc {
     animation_scheduler::animation_scheduler(kernel_system *kern, ntimer *timing, const int total_screen)
@@ -79,6 +90,12 @@ namespace eka2l1::epoc {
     }
 
     void animation_scheduler::schedule(drivers::graphics_driver *driver, screen *scr, const std::uint64_t time) {
+#if defined(__vita__)
+        static unsigned trace_count = 0;
+        if (++trace_count <= 30)
+            vita_ws_trace("Schedule", driver);
+#endif
+
         const std::lock_guard<std::mutex> guard(lock_);
 
         // Get screen number
@@ -193,6 +210,12 @@ namespace eka2l1::epoc {
     }
 
     void animation_scheduler::invoke_due_animation(drivers::graphics_driver *driver, const int screen_number) {
+#if defined(__vita__)
+        static unsigned trace_count = 0;
+        if (++trace_count <= 30)
+            vita_ws_trace("Invoke redraw", driver);
+#endif
+
         if (!driver) {
             return;
         }
@@ -240,6 +263,12 @@ namespace eka2l1::epoc {
     }
 
     void animation_scheduler::idle_callback(drivers::graphics_driver *driver) {
+#if defined(__vita__)
+        static unsigned trace_count = 0;
+        if (++trace_count <= 30)
+            vita_ws_trace("Idle callback", driver);
+#endif
+
         lock_.lock();
         callback_scheduled_ = false;
 
@@ -251,6 +280,12 @@ namespace eka2l1::epoc {
     }
 
     void animation_scheduler::schedule_scans(drivers::graphics_driver *driver) {
+#if defined(__vita__)
+        static unsigned trace_count = 0;
+        if (++trace_count <= 30)
+            vita_ws_trace("Schedule scan", driver);
+#endif
+
         // Schedule scan, create some screen update delay to be correspond with hardware.
         // TODO: Maybe get rid of this function?
         static constexpr std::uint16_t scheduled_us = 500;

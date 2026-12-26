@@ -1,3 +1,58 @@
+#ifdef __vita__
+#include <chrono>
+#include <cstdio>
+#include <atomic>
+namespace {
+using ProfileClock = std::chrono::steady_clock;
+using ProfileTime = ProfileClock::time_point;
+unsigned elapsed_us(ProfileTime start) {
+    return static_cast<unsigned>(std::chrono::duration_cast<std::chrono::microseconds>(
+        ProfileClock::now() - start).count());
+}
+thread_local bool jit_worker_thread = false;
+std::atomic<unsigned> jit_wait_us{0};
+struct GraphicsSample {
+    ProfileTime start = ProfileClock::now();
+    unsigned queue_us = 0, work_us = 0, swap_us = 0;
+    unsigned frames = 0, arrays = 0, indexed = 0, bitmaps = 0, reads = 0, finishes = 0;
+
+    void report() {
+        const auto span = elapsed_us(start);
+        if (span < 5000000u) return;
+        const auto wait = jit_wait_us.exchange(0);
+        if (auto *out = std::fopen("ux0:data/eka2l1/core.log", "a")) {
+            std::fprintf(out, "[GFX-PROF] span_us=%u queue_us=%u work_us=%u swap_us=%u jit_wait_us=%u frames=%u arrays=%u indexed=%u bitmaps=%u reads=%u finishes=%u\n",
+                span, queue_us, work_us, swap_us, wait, frames, arrays, indexed, bitmaps, reads, finishes);
+            std::fclose(out);
+        }
+        *this = GraphicsSample{};
+    }
+};
+GraphicsSample gfx_sample;
+}
+extern "C" void vita_profile_mark_jit() { jit_worker_thread = true; }
+#endif
+#ifdef __vita__
+extern "C" void vita_debug_render();
+extern "C" bool vita_debug_is_visible();
+#endif
+
+#include <stdexcept>
+
+#if defined(__vita__)
+#include <cstdio>
+static void vita_gpu_trace(const char *msg) {
+    FILE *f = std::fopen("ux0:data/eka2l1/core.log", "a");
+    if (f) {
+        std::fprintf(f, "[OGL] %s\n", msg);
+        std::fflush(f);
+        std::fclose(f);
+    }
+}
+#else
+static void vita_gpu_trace(const char *) {}
+#endif
+
 /*
  * Copyright (c) 2019 EKA2L1 Team.
  * 
@@ -98,19 +153,31 @@ namespace eka2l1::drivers {
         , index_buffer_current_(0)
         , feature_flags_(0)
         , active_upscale_shader_("Default") {
+        vita_gpu_trace("Creating context");
         context_ = graphics::make_gl_context(info, false, true);
+        vita_gpu_trace("Context factory returned");
 
         if (!context_) {
             LOG_ERROR(DRIVER_GRAPHICS, "OGL context failed to create!");
             return;
         }
 
+        vita_gpu_trace("Making context current");
         context_->make_current();
+        vita_gpu_trace("Context current");
 
+        vita_gpu_trace("Initializing GL library");
         init_gl_graphics_library(context_->gl_mode());
+        vita_gpu_trace("GL library initialized");
         list_queue.max_pending_count_ = 128;
 
+        vita_gpu_trace("Setting swap interval");
         context_->set_swap_interval(1);
+#if defined(__vita__)
+        do_init();
+#endif
+
+        vita_gpu_trace("Swap interval configured");
 
         is_gles = (context_->gl_mode() == graphics::gl_context::mode::opengl_es);
 #ifdef GL_POINT_SIZE_RANGE
@@ -289,25 +356,90 @@ namespace eka2l1::drivers {
         return true;
     }
 
-    static constexpr const char *sprite_norm_v_path = "resources//sprite_norm.vert";
-    static constexpr const char *sprite_norm_f_path = "resources//sprite_norm.frag";
-    static constexpr const char *sprite_mask_f_path = "resources//sprite_mask.frag";
-    static constexpr const char *sprite_upscaled_f_path = "resources//sprite_upscaled.frag";
-    static constexpr const char *brush_v_path = "resources//brush.vert";
-    static constexpr const char *brush_f_path = "resources//brush.frag";
-    static constexpr const char *pen_v_path = "resources//pen.vert";
-    static constexpr const char *pen_f_path = "resources//pen.frag";
+    static constexpr const char *sprite_norm_v_path = 
+#if defined(__vita__)
+"resources//vita//sprite_norm.vert"
+#else
+"resources//sprite_norm.vert"
+#endif
+;
+    static constexpr const char *sprite_norm_f_path = 
+#if defined(__vita__)
+"resources//vita//sprite_norm.frag"
+#else
+"resources//sprite_norm.frag"
+#endif
+;
+    static constexpr const char *sprite_mask_f_path = 
+#if defined(__vita__)
+"resources//vita//sprite_mask.frag"
+#else
+"resources//sprite_mask.frag"
+#endif
+;
+    static constexpr const char *sprite_upscaled_f_path = 
+#if defined(__vita__)
+"resources//vita//sprite_upscaled.frag"
+#else
+"resources//sprite_upscaled.frag"
+#endif
+;
+    static constexpr const char *brush_v_path = 
+#if defined(__vita__)
+"resources//vita//brush.vert"
+#else
+"resources//brush.vert"
+#endif
+;
+    static constexpr const char *brush_f_path = 
+#if defined(__vita__)
+"resources//vita//brush.frag"
+#else
+"resources//brush.frag"
+#endif
+;
+    static constexpr const char *pen_v_path = 
+#if defined(__vita__)
+"resources//vita//pen.vert"
+#else
+"resources//pen.vert"
+#endif
+;
+    static constexpr const char *pen_f_path = 
+#if defined(__vita__)
+"resources//vita//pen.frag"
+#else
+"resources//pen.frag"
+#endif
+;
 
     void ogl_graphics_driver::do_init() {
+        vita_gpu_trace("do_init started");
+        vita_gpu_trace("Compiling sprite_norm_vertex_module");
         auto sprite_norm_vertex_module = std::make_unique<ogl_shader_module>(eka2l1::runtime_resource_path(eka2l1::host_path{sprite_norm_v_path}), shader_module_type::vertex);
+        vita_gpu_trace("Returned sprite_norm_vertex_module");
+        vita_gpu_trace("Compiling brush_vertex_module");
         auto brush_vertex_module = std::make_unique<ogl_shader_module>(eka2l1::runtime_resource_path(eka2l1::host_path{brush_v_path}), shader_module_type::vertex);
+        vita_gpu_trace("Returned brush_vertex_module");
+        vita_gpu_trace("Compiling pen_vertex_module");
         auto pen_vertex_module = std::make_unique<ogl_shader_module>(eka2l1::runtime_resource_path(eka2l1::host_path{pen_v_path}), shader_module_type::vertex);
+        vita_gpu_trace("Returned pen_vertex_module");
 
+        vita_gpu_trace("Compiling sprite_norm_fragment_module");
         auto sprite_norm_fragment_module = std::make_unique<ogl_shader_module>(eka2l1::runtime_resource_path(eka2l1::host_path{sprite_norm_f_path}), shader_module_type::fragment);
+        vita_gpu_trace("Returned sprite_norm_fragment_module");
+        vita_gpu_trace("Compiling sprite_mask_fragment_module");
         auto sprite_mask_fragment_module = std::make_unique<ogl_shader_module>(eka2l1::runtime_resource_path(eka2l1::host_path{sprite_mask_f_path}), shader_module_type::fragment);
+        vita_gpu_trace("Returned sprite_mask_fragment_module");
+        vita_gpu_trace("Compiling sprite_upscale_fragment_module");
         auto sprite_upscale_fragment_module = std::make_unique<ogl_shader_module>(eka2l1::runtime_resource_path(eka2l1::host_path{sprite_upscaled_f_path}), shader_module_type::fragment);
+        vita_gpu_trace("Returned sprite_upscale_fragment_module");
+        vita_gpu_trace("Compiling brush_fragment_module");
         auto brush_fragment_module = std::make_unique<ogl_shader_module>(eka2l1::runtime_resource_path(eka2l1::host_path{brush_f_path}), shader_module_type::fragment);
+        vita_gpu_trace("Returned brush_fragment_module");
+        vita_gpu_trace("Compiling pen_fragment_module");
         auto pen_fragment_module = std::make_unique<ogl_shader_module>(eka2l1::runtime_resource_path(eka2l1::host_path{pen_f_path}), shader_module_type::fragment);
+        vita_gpu_trace("Returned pen_fragment_module");
 
         sprite_program = std::make_unique<ogl_shader_program>();
         mask_program = std::make_unique<ogl_shader_program>();
@@ -315,11 +447,46 @@ namespace eka2l1::drivers {
         pen_program = std::make_unique<ogl_shader_program>();
         upscale_program = std::make_unique<ogl_shader_program>();
 
-        sprite_program->create(this, sprite_norm_vertex_module.get(), sprite_norm_fragment_module.get());
-        mask_program->create(this, sprite_norm_vertex_module.get(), sprite_mask_fragment_module.get());
-        upscale_program->create(this, sprite_norm_vertex_module.get(), sprite_upscale_fragment_module.get());
-        brush_program->create(this, brush_vertex_module.get(), brush_fragment_module.get());
-        pen_program->create(this, pen_vertex_module.get(), pen_fragment_module.get());
+        if (sprite_program->create(this, sprite_norm_vertex_module.get(), sprite_norm_fragment_module.get())) {
+            vita_gpu_trace("Linked sprite_program OK");
+        } else {
+            vita_gpu_trace("Linked sprite_program FAILED");
+#if defined(__vita__)
+            throw std::runtime_error("Shader link failed");
+#endif
+        }
+        if (mask_program->create(this, sprite_norm_vertex_module.get(), sprite_mask_fragment_module.get())) {
+            vita_gpu_trace("Linked mask_program OK");
+        } else {
+            vita_gpu_trace("Linked mask_program FAILED");
+#if defined(__vita__)
+            throw std::runtime_error("Shader link failed");
+#endif
+        }
+        if (upscale_program->create(this, sprite_norm_vertex_module.get(), sprite_upscale_fragment_module.get())) {
+            vita_gpu_trace("Linked upscale_program OK");
+        } else {
+            vita_gpu_trace("Linked upscale_program FAILED");
+#if defined(__vita__)
+            throw std::runtime_error("Shader link failed");
+#endif
+        }
+        if (brush_program->create(this, brush_vertex_module.get(), brush_fragment_module.get())) {
+            vita_gpu_trace("Linked brush_program OK");
+        } else {
+            vita_gpu_trace("Linked brush_program FAILED");
+#if defined(__vita__)
+            throw std::runtime_error("Shader link failed");
+#endif
+        }
+        if (pen_program->create(this, pen_vertex_module.get(), pen_fragment_module.get())) {
+            vita_gpu_trace("Linked pen_program OK");
+        } else {
+            vita_gpu_trace("Linked pen_program FAILED");
+#if defined(__vita__)
+            throw std::runtime_error("Shader link failed");
+#endif
+        }
 
         for (int i = 0; i < GL_BACKEND_MAX_VBO_SLOTS; i++) {
             vbo_slots_[i] = 0;
@@ -330,6 +497,7 @@ namespace eka2l1::drivers {
             0, 3, 1
         };
 
+        vita_gpu_trace("Creating graphics buffers");
         // Make sprite VAO and VBO
         glGenVertexArrays(1, &sprite_vao);
         glGenBuffers(1, &sprite_vbo);
@@ -413,6 +581,7 @@ namespace eka2l1::drivers {
         point_size_loc_pen = pen_program->get_uniform_location("u_pointSize").value_or(-1);
         pattern_bytes_loc_pen = pen_program->get_uniform_location("u_pattern").value_or(-1);
         viewport_loc_pen = pen_program->get_uniform_location("u_viewport").value_or(-1);
+        vita_gpu_trace("do_init finished");
     }
 
     void ogl_graphics_driver::commit_upscale_shader_change() {
@@ -1345,7 +1514,9 @@ namespace eka2l1::drivers {
         pen_program->use(this);
 
         glUniform1f(point_size_loc_pen, point_size);
-        glUniform1ui(pattern_bytes_loc_pen, bit_pattern);
+        #if !defined(__vita__)
+glUniform1ui(pattern_bytes_loc_pen, bit_pattern);
+#endif
         
         glm::mat4 model_matrix = glm::identity<glm::mat4>();
 
@@ -1904,7 +2075,19 @@ namespace eka2l1::drivers {
     }
 
     void ogl_graphics_driver::display(command &cmd) {
+#ifdef __vita__
+        vita_debug_render();
+#endif
+
+#ifdef __vita__
+            const auto swap_start = ProfileClock::now();
+#endif
         context_->swap_buffers();
+#ifdef __vita__
+            gfx_sample.swap_us += elapsed_us(swap_start);
+            ++gfx_sample.frames;
+#endif
+
 
         disp_hook_();
         finish(cmd.status_, 0);
@@ -1913,11 +2096,19 @@ namespace eka2l1::drivers {
     void ogl_graphics_driver::dispatch(command &cmd) {
         switch (cmd.opcode_) {
         case graphics_driver_finish:
+#ifdef __vita__
+            ++gfx_sample.finishes;
+#endif
+
             glFinish();
             finish(cmd.status_, 0);
             break;
 
-        case graphics_driver_draw_bitmap: {
+        case graphics_driver_draw_bitmap:
+#ifdef __vita__
+            ++gfx_sample.bitmaps;
+#endif
+ {
             draw_bitmap(cmd);
             break;
         }
@@ -1928,12 +2119,20 @@ namespace eka2l1::drivers {
             break;
         }
 
-        case graphics_driver_draw_indexed: {
+        case graphics_driver_draw_indexed:
+#ifdef __vita__
+            ++gfx_sample.indexed;
+#endif
+ {
             draw_indexed(cmd);
             break;
         }
 
         case graphics_driver_draw_array:
+#ifdef __vita__
+            ++gfx_sample.arrays;
+#endif
+
             draw_array(cmd);
             break;
 
@@ -2079,6 +2278,10 @@ namespace eka2l1::drivers {
             break;
 
         case graphics_driver_read_framebuffer:
+#ifdef __vita__
+            ++gfx_sample.reads;
+#endif
+
             read_framebuffer(cmd);
             break;
 
@@ -2090,7 +2293,23 @@ namespace eka2l1::drivers {
 
     void ogl_graphics_driver::run() {
         while (!should_stop) {
+            #ifdef __vita__
+            const auto queue_start = ProfileClock::now();
+            std::optional<command_list> list =
+                list_queue.pop(250000);
+            gfx_sample.queue_us += elapsed_us(queue_start);
+            if (!list) gfx_sample.report();
+
+            if (!list) {
+                if (list_queue.is_aborted())
+                    break;
+
+                // Do not swap buffers without a new guest frame.
+                continue;
+            }
+#else
             std::optional<command_list> list = list_queue.pop();
+#endif
 
             if (!list) {
                 if (!should_stop) {
@@ -2100,11 +2319,20 @@ namespace eka2l1::drivers {
                 break;
             }
 
+
+#ifdef __vita__
+            const auto work_start = ProfileClock::now();
+#endif
             for (std::size_t i = 0; i < list->size_; i++) {
                 dispatch(list->base_[i]);
             }
 
             delete[] list->base_;
+#ifdef __vita__
+            gfx_sample.work_us += elapsed_us(work_start);
+            gfx_sample.report();
+#endif
+
         }
     }
 
@@ -2122,7 +2350,15 @@ namespace eka2l1::drivers {
             return;
         }
 
+
+#ifdef __vita__
+            const auto wait_start = jit_worker_thread ? ProfileClock::now() : ProfileTime{};
+#endif
         driver::wait_for(status);
+#ifdef __vita__
+            if (jit_worker_thread) jit_wait_us.fetch_add(elapsed_us(wait_start));
+#endif
+
     }
 
     std::string ogl_graphics_driver::get_active_upscale_shader() const {

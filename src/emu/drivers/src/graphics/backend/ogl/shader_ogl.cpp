@@ -187,6 +187,7 @@ namespace eka2l1::drivers {
         common::ro_std_file_stream stream(path, std::ios_base::binary);
         if (!stream.valid()) {
             LOG_ERROR(DRIVER_GRAPHICS, "Shader file stream with path {} is invalid!", path);
+            return;
         }
         
         std::string whole_code;
@@ -212,13 +213,14 @@ namespace eka2l1::drivers {
         shader = glCreateShader(((type == shader_module_type::vertex) ? GL_VERTEX_SHADER :
             ((type == shader_module_type::fragment) ? GL_FRAGMENT_SHADER : GL_GEOMETRY_SHADER)));
 
-        glShaderSource(shader, 1, &data, nullptr);
+        const GLint source_length = static_cast<GLint>(size);
+        glShaderSource(shader, 1, &data, &source_length);
         glCompileShader(shader);
 
-        int success;
+        int success = 0;
         glGetShaderiv(shader, GL_COMPILE_STATUS, &success);
 
-        GLint log_length;
+        GLint log_length = 0;
         glGetShaderiv(shader, GL_INFO_LOG_LENGTH, &log_length);
 
         if (compile_log) {
@@ -266,7 +268,9 @@ namespace eka2l1::drivers {
         ogl_shader_module *ogl_vertex_module = reinterpret_cast<ogl_shader_module*>(vertex_module);
         ogl_shader_module *ogl_fragment_module = reinterpret_cast<ogl_shader_module*>(fragment_module);
 
-        if (!ogl_vertex_module || !ogl_fragment_module) {
+        if (!ogl_vertex_module || !ogl_fragment_module ||
+            !ogl_vertex_module->shader_handle() ||
+            !ogl_fragment_module->shader_handle()) {
             return false;
         }
 
@@ -279,6 +283,11 @@ namespace eka2l1::drivers {
         glAttachShader(program, ogl_fragment_module->shader_handle());
 
         GLint success = 0;
+
+#if defined(__vita__)
+        glBindAttribLocation(program, 0, "in_position");
+        glBindAttribLocation(program, 1, "in_texcoord");
+#endif
 
         glLinkProgram(program);
         glGetProgramiv(program, GL_LINK_STATUS, &success);
@@ -300,6 +309,7 @@ namespace eka2l1::drivers {
             }
 
             glDeleteProgram(program);
+            program = 0;
             return false;
         }
 

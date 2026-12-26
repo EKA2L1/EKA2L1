@@ -36,12 +36,12 @@
 
 #if EKA2L1_PLATFORM(WIN32)
 #include <Windows.h>
-#elif EKA2L1_PLATFORM(UNIX) || EKA2L1_PLATFORM(DARWIN)
+#elif EKA2L1_PLATFORM(UNIX) || EKA2L1_PLATFORM(DARWIN) || EKA2L1_PLATFORM(VITA)
 #include <sys/stat.h>
 #include <unistd.h>
 #endif
 
-#if EKA2L1_PLATFORM(DARWIN)
+#if EKA2L1_PLATFORM(DARWIN) || EKA2L1_PLATFORM(VITA)
 // Apple's off_t has always been 64-bit, so their SDKs never declared the
 // separate stat64 type the other POSIX targets use, and SDK 26 stopped
 // providing it entirely. Alias it so the shared POSIX path below still builds.
@@ -450,7 +450,11 @@ namespace eka2l1::common {
 #if EKA2L1_PLATFORM(DARWIN)
         const auto modified = info.st_mtimespec;
 #else
+#if defined(__vita__)
+        const struct timespec modified{ info.st_mtime, 0 };
+#else
         const auto modified = info.st_mtim;
+#endif
 #endif
         return std::uint64_t(modified.tv_sec) * 1000000000ULL + modified.tv_nsec;
 #endif
