@@ -40,6 +40,7 @@ extern "C" void vita_profile_mark_jit();
 #include <config/app_settings.h>
 #include <system/epoc.h>
 #include <system/devices.h>
+#include <vfs/vfs.h>
 #include <common/log.h>
 #include <common/path.h>
 
@@ -733,9 +734,21 @@ int main() {
         trace(device_info);
 
         if (devices->total() > 0) {
-            trace("Selecting device 0");
+            const auto &installed = devices->get_devices();
+            std::size_t selected = 0;
+            for (std::size_t i = 0; i < installed.size(); ++i) {
+                const auto &code = installed[i].firmware_code;
+                if (code.size() == 6 && (code[0] == 'R' || code[0] == 'r')
+                    && (code[1] == 'M' || code[1] == 'm') && code.compare(2, 4, "-356") == 0) {
+                    selected = i;
+                    break;
+                }
+            }
+            snprintf(device_info, sizeof(device_info), "[DEVICE] index=%u firmware=%s",
+                static_cast<unsigned>(selected), installed[selected].firmware_code.c_str());
+            trace(device_info);
 
-            if (emulator.set_device(0)) {
+            if (emulator.set_device(static_cast<int>(selected))) {
                 trace("Device selected OK");
 
                 trace("Mounting device drives");
@@ -895,6 +908,23 @@ int main() {
                 );
 
                 trace("[BOOT] Z mount returned");
+                {
+                    auto *io = emulator.get_io_system();
+                    for (const char *name : {"euser.dll", "libstdcpp.dll"}) {
+                        const std::string path = std::string("Z:\\sys\\bin\\") + name;
+                        const auto guest = eka2l1::guest_path::from_utf8(path);
+                        char info[160];
+                        auto file = io->open_file(guest, READ_MODE | BIN_MODE);
+                        if (file) {
+                            snprintf(info, sizeof(info), "[Z-CHECK] %s open bytes=%llu", path.c_str(),
+                                static_cast<unsigned long long>(file->size()));
+                        } else {
+                            snprintf(info, sizeof(info), "[Z-CHECK] %s %s", path.c_str(),
+                                io->exist(guest) ? "open failed" : "missing");
+                        }
+                        trace(info);
+                    }
+                }
 
                 trace("[BOOT] Initializing user parties");
                 emulator.initialize_user_parties();
