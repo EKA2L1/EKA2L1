@@ -837,6 +837,13 @@ namespace eka2l1::epoc {
     BRIDGE_FUNC(void, message_complete, std::int32_t msg_handle, std::int32_t val) {
         ipc_msg_ptr msg = kern->get_msg(msg_handle);
 
+        // Refuse a completion whose message is destroyed (null) or already released
+        // (ref_count == 0): a late/duplicate completion after a session teardown. A
+        // slot re-armed by a new send (ref_count > 0) is still not caught (known limitation).
+        if (!msg || msg->ref_count == 0) {
+            return;
+        }
+
         if (msg->request_sts) {
             epoc::request_status *status = msg->request_sts.get(msg->own_thr->owning_process());
 
@@ -858,6 +865,13 @@ namespace eka2l1::epoc {
 
     BRIDGE_FUNC(void, message_complete_handle, std::int32_t msg_handle, std::int32_t handle) {
         ipc_msg_ptr msg = kern->get_msg(msg_handle);
+
+        // Same teardown-race refusal as message_complete(): a stale or released
+        // handle must not dereference own_thr here.
+        if (!msg || msg->ref_count == 0) {
+            return;
+        }
+
         std::uint32_t dup_handle = kern->mirror(msg->own_thr, handle, kernel::owner_type::thread);
 
         if (dup_handle == kernel::INVALID_HANDLE) {
@@ -1369,6 +1383,13 @@ namespace eka2l1::epoc {
         // LOG_TRACE(KERNEL, "Send using handle: {}", (h & 0x8000) ? (h & ~0x8000) : (h));
         process_ptr crr_pr = kern->crr_process();
 
+        // Reject a bad session before reading any guest argument memory.
+        session_ptr ss = kern->get<service::session>(h);
+
+        if (!ss) {
+            return epoc::error_bad_handle;
+        }
+
         // Dispatch the header
         ipc_arg arg;
         if (ipc_args) {
@@ -1384,12 +1405,6 @@ namespace eka2l1::epoc {
             }
         } else {
             std::fill(arg.args, arg.args + sizeof(arg.args) / sizeof(std::uint32_t), 0);
-        }
-
-        session_ptr ss = kern->get<service::session>(h);
-
-        if (!ss) {
-            return epoc::error_bad_handle;
         }
 
         if (ss->is_server_terminated()) {
@@ -5624,7 +5639,13 @@ namespace eka2l1::epoc {
     }
 
     BRIDGE_FUNC(std::int32_t, message_complete_eka1, const std::int32_t h, const std::int32_t code) {
-        // Todo: Exact error code?
+        // message_complete() already refuses a released/destroyed message, so this
+        // guard only makes SVC 0xC0006B answer KErrBadHandle, not error_none, for it.
+        ipc_msg_ptr msg = kern->get_msg(h);
+        if (!msg || msg->ref_count == 0) {
+            return epoc::error_bad_handle;
+        }
+
         message_complete(kern, h, code);
         return epoc::error_none;
     }
