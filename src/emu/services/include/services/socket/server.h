@@ -65,6 +65,7 @@ namespace eka2l1 {
             void set_progress(std::int32_t stage);
             void bind_state(const std::shared_ptr<connection_state> &state, bool monitor = false);
             void attach(service::ipc_context *ctx);
+            void stop(service::ipc_context *ctx);
             void start(service::ipc_context *ctx, bool with_preferences);
             void enumerate(service::ipc_context *ctx);
             void get_info(service::ipc_context *ctx);
@@ -287,6 +288,16 @@ namespace eka2l1 {
         socket_reform_cn_name = 0x98,
         socket_reform_cn_control = 0x10,
         socket_reform_cn_get_long_des_setting = 0x51,
+        socket_reform_cn_stop = 0x4C,
+        socket_reform_cn_attach = 0x52,
+        socket_reform_cn_progress = 0x99,
+        socket_reform_cn_progress_notification = 0x9A,
+        socket_reform_cn_cancel_progress_notification = 0x9B,
+        socket_reform_cn_last_progress_error = 0x9C,
+        socket_reform_cn_enumerate_connections = 0x9F,
+        socket_reform_cn_get_connection_info = 0xA0,
+        socket_reform_cn_all_interface_notification = 0xA1,
+        socket_reform_cn_cancel_all_interface_notification = 0xA2,
         socket_reform_pr_find = 0x82,
         socket_reform_pr_start = 0x83,
         socket_reform_so_create_null = 0x85,

@@ -32,6 +32,78 @@
 
 namespace eka2l1::epoc::socket {
     namespace {
+        // Flattened TConnPrefList: a TConnPref buffer, then a metadata container (connpref.h, metacontainer.h).
+        std::int32_t parse_preference_list(const std::string &data, std::uint32_t &iap) {
+            constexpr std::size_t PREF_BUFFER_SIZE = 0x40;
+            constexpr std::uint32_t EXTENDED_CONN_PREF_UID = 0x20016A82;
+
+            struct metadata_header {
+                std::uint32_t uid;
+                std::uint32_t type;
+                std::uint32_t length; // Includes this header
+            };
+            // TExtendedConnPref (extendedconnpref.h)
+            struct extended_preference {
+                std::uint32_t snap_purpose;
+                std::uint32_t snap_id;
+                std::uint32_t iap_id;
+            };
+
+            metadata_header container;
+            if (data.size() < PREF_BUFFER_SIZE + sizeof(container)) {
+                return epoc::error_argument;
+            }
+            std::memcpy(&container, data.data() + PREF_BUFFER_SIZE, sizeof(container));
+            if (container.length < sizeof(container) || container.length > data.size() - PREF_BUFFER_SIZE) {
+                return epoc::error_argument;
+            }
+
+            const std::size_t end = PREF_BUFFER_SIZE + container.length;
+            std::size_t offset = PREF_BUFFER_SIZE + sizeof(container);
+            while (offset < end) {
+                metadata_header element;
+                if (end - offset < sizeof(element)) {
+                    return epoc::error_argument;
+                }
+                std::memcpy(&element, data.data() + offset, sizeof(element));
+                if (element.length < sizeof(element) || element.length > end - offset) {
+                    return epoc::error_argument;
+                }
+                if (element.uid == EXTENDED_CONN_PREF_UID && element.type == 1) {
+                    extended_preference preference;
+                    if (element.length < sizeof(element) + sizeof(preference)) {
+                        return epoc::error_argument;
+                    }
+                    std::memcpy(&preference, data.data() + offset + sizeof(element), sizeof(preference));
+                    // Every destination reaches the host network, so only an explicit IAP narrows the choice.
+                    iap = preference.iap_id;
+                }
+                offset += element.length;
+            }
+            return epoc::error_none;
+        }
+
+        std::int32_t parse_start_preferences(const std::string &data, std::uint32_t &iap) {
+            constexpr std::uint16_t CONN_PREF_COMMDB = 1;
+            constexpr std::uint16_t CONN_PREF_ECOM_LIST = 7;
+
+            if (data.size() < 24) {
+                return epoc::error_argument;
+            }
+            std::uint16_t extension = 0;
+            std::memcpy(&extension, data.data(), sizeof(extension));
+            switch (extension) {
+            case CONN_PREF_COMMDB:
+                // TConnPref's four-byte header precedes SCommDbConnPref (commdbconnpref.h).
+                std::memcpy(&iap, data.data() + 4, sizeof(iap));
+                return epoc::error_none;
+            case CONN_PREF_ECOM_LIST:
+                return parse_preference_list(data, iap);
+            default:
+                return epoc::error_not_supported;
+            }
+        }
+
         const central_repo_entry *find_iap_field(service::ipc_context *ctx, std::uint32_t field, std::uint32_t iap) {
             auto *cenrep = reinterpret_cast<central_repo_server *>(ctx->sys->get_kernel_system()
                 ->get_by_name<service::server>(CENTRAL_REPO_SERVER_NAME));
@@ -372,18 +444,11 @@ namespace eka2l1::epoc::socket {
         auto preferences = with_preferences ? ctx->get_argument_value<std::string>(0) : std::move(start_preferences_);
         start_preferences_.reset();
         if (with_preferences || preferences) {
-            if (!preferences || preferences->size() < 24) {
-                ctx->complete(epoc::error_argument);
+            const auto result = preferences ? parse_start_preferences(*preferences, iap) : epoc::error_argument;
+            if (result != epoc::error_none) {
+                ctx->complete(result);
                 return;
             }
-            std::uint16_t extension = 0;
-            std::memcpy(&extension, preferences->data(), sizeof(extension));
-            if (extension != 1) {
-                ctx->complete(epoc::error_not_supported);
-                return;
-            }
-            // TConnPref's four-byte header precedes SCommDbConnPref (commdbconnpref.h).
-            std::memcpy(&iap, preferences->data() + 4, sizeof(iap));
         }
 
         auto *cenrep = reinterpret_cast<central_repo_server *>(ctx->sys->get_kernel_system()
@@ -490,6 +555,17 @@ namespace eka2l1::epoc::socket {
             ? epoc::error_none : epoc::error_argument);
     }
 
+    void socket_connection_proxy::stop(service::ipc_context *ctx) {
+        const auto state = observed_state_.lock();
+        if (!state || !state->active) {
+            ctx->complete(epoc::error_not_ready);
+            return;
+        }
+        state->advance(conn_progress_link_layer_closed);
+        state->advance(conn_progress_connection_closed);
+        ctx->complete(epoc::error_none);
+    }
+
     void socket_connection_proxy::dispatch(service::ipc_context *ctx) {
         if (parent_->is_oldarch()) {
             switch (ctx->msg->function) {
@@ -531,6 +607,48 @@ namespace eka2l1::epoc::socket {
 
                 case socket_reform_cn_control:
                     control(ctx);
+                    break;
+
+                case socket_reform_cn_stop:
+                    stop(ctx);
+                    break;
+
+                case socket_reform_cn_attach:
+                    attach(ctx);
+                    break;
+
+                case socket_reform_cn_progress:
+                    ctx->complete(ctx->write_data_to_descriptor_argument(0, progress_) ? epoc::error_none : epoc::error_argument);
+                    break;
+
+                case socket_reform_cn_progress_notification:
+                    progress_notify(ctx);
+                    break;
+
+                case socket_reform_cn_cancel_progress_notification:
+                    cancel_progress();
+                    ctx->complete(epoc::error_none);
+                    break;
+
+                case socket_reform_cn_last_progress_error:
+                    ctx->complete(ctx->write_data_to_descriptor_argument(0, conn_progress{}) ? epoc::error_none : epoc::error_argument);
+                    break;
+
+                case socket_reform_cn_enumerate_connections:
+                    enumerate(ctx);
+                    break;
+
+                case socket_reform_cn_get_connection_info:
+                    get_info(ctx);
+                    break;
+
+                case socket_reform_cn_all_interface_notification:
+                    request_interface_notification(ctx);
+                    break;
+
+                case socket_reform_cn_cancel_all_interface_notification:
+                    cancel_interface_notification();
+                    ctx->complete(epoc::error_none);
                     break;
 
                 default:
@@ -579,17 +697,9 @@ namespace eka2l1::epoc::socket {
                     attach(ctx);
                     break;
 
-                case socket_cn_stop: {
-                    const auto state = observed_state_.lock();
-                    if (!state || !state->active) {
-                        ctx->complete(epoc::error_not_ready);
-                        break;
-                    }
-                    state->advance(conn_progress_link_layer_closed);
-                    state->advance(conn_progress_connection_closed);
-                    ctx->complete(epoc::error_none);
+                case socket_cn_stop:
+                    stop(ctx);
                     break;
-                }
 
                 case socket_cn_progress:
                     ctx->complete(ctx->write_data_to_descriptor_argument(0, progress_) ? epoc::error_none : epoc::error_argument);
