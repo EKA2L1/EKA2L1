@@ -126,8 +126,6 @@ void CHostBridgedImeFEP::OpenDialogInputL(const TBool aTranstractRestart) {
     HBufC *initialText = NULL;
     TPtr initialTextPtr(0, 0);
 
-    iInFEPWork = ETrue;
-
     if (editor->DocumentLengthForFep()) {
         // Spawn text dialog from host and listen for completion
         initialText = HBufC::NewLC(editor->DocumentLengthForFep());
@@ -137,18 +135,12 @@ void CHostBridgedImeFEP::OpenDialogInputL(const TBool aTranstractRestart) {
         editor->GetEditorContentForFep(initialTextPtr, 0, editor->DocumentLengthForFep());
     }
 
-    TCursorSelection selection(0, editor->DocumentLengthForFep());
-    editor->SetCursorSelectionForFepL(selection);
-    editor->StartFepInlineEditL(initialTextPtr, initialTextPtr.Length(), ETrue, NULL, *this, *this);
-
-    // Start the request
+    // Start the request. The editor stays free for guest keys until the host text arrives.
     if (iImeDialog.Open(&initialTextPtr, editor->DocumentMaximumLengthForFep()) != KErrNone) {
         LogOut(KAvkonFepCat, _L("Text view is already owned (this should already been canceled in losing foreground)!"));
         User::Leave(KErrInUse);
     }
 
-    iInFEPWork = EFalse;
-    
     if (initialText) {
         CleanupStack::PopAndDestroy();
     }
@@ -301,8 +293,16 @@ void CHostBridgedImeFEP::CommitChangedTextL() {
         ::EHUIGetStoredText(0, &length, textChangedBuf->Ptr());
     }
 
-    editor->UpdateFepInlineTextL(textChanged, 0);
-    editor->CommitFepInlineEditL(*CCoeEnv::Static());
+    // Key events must not reach the document during an inline edit, so it spans this replacement only.
+    iInFEPWork = ETrue;
+    TCursorSelection wholeText(0, editor->DocumentLengthForFep());
+    TRAPD(err, {
+        editor->SetCursorSelectionForFepL(wholeText);
+        editor->StartFepInlineEditL(textChanged, textChanged.Length(), ETrue, NULL, *this, *this);
+        editor->CommitFepInlineEditL(*CCoeEnv::Static());
+    });
+    iInFEPWork = EFalse;
+    User::LeaveIfError(err);
 
     TInt endPosition = editor->DocumentLengthForFep();
     TCursorSelection selection(endPosition, endPosition);
@@ -361,12 +361,6 @@ void CHostBridgedImeFEP::HandleDestructionOfFocusedItem() {
 
 void CHostBridgedImeFEP::CancelDialogL() {
     if (iDialogPending) {
-        MCoeFepAwareTextEditor *editor = iInputCapabilities.FepAwareTextEditor();
-
-        if (editor) {
-            editor->CancelFepInlineEdit();
-        }
-
         iImeDialog.Cancel();
         iDialogPending = EFalse;
     }

@@ -1795,8 +1795,8 @@ void main_window::on_finished_text_input(const QString &text, const bool force_c
 }
 
 void main_window::on_input_dialog_open_request() {
-    if (input_dialog_) {
-        LOG_ERROR(eka2l1::FRONTEND_UI, "Input dialog is already opened! We are aborting...");
+    // The guest may have cancelled or replaced the request during the launch delay.
+    if (input_dialog_ || !input_complete_callback_) {
         return;
     }
 
