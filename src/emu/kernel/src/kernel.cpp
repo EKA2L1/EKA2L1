@@ -1,3 +1,19 @@
+
+#if defined(__vita__)
+#include <cstdio>
+
+static void vita_rom_trace(const char *msg) {
+    FILE *f = std::fopen("ux0:data/eka2l1/core.log", "a");
+    if (f) {
+        std::fprintf(f, "[ROM] %s\n", msg);
+        std::fflush(f);
+        std::fclose(f);
+    }
+}
+#else
+static void vita_rom_trace(const char *) {}
+#endif
+
 /*
  * Copyright (c) 2018 EKA2L1 Team.
  * 
@@ -530,7 +546,13 @@ namespace eka2l1 {
                 cpu_->set_cpsr(cpsr);
             }
 
+            #ifdef __vita__
+            if (!get_lib_manager()->call_svc(ordinal)) {
+                cpu_->set_reg(0, static_cast<std::uint32_t>(-5));
+            }
+#else
             get_lib_manager()->call_svc(ordinal);
+#endif
 
             // EKA1 does not use BX LR to jump back, they let kernel do it.
             // SVC #0xFF is an emulator ROM-patch trampoline that sets PC directly.
@@ -1552,10 +1574,12 @@ namespace eka2l1 {
         const std::size_t chunk_size = rebase_offset + rom_size;
 
         // Don't care about the result as long as it's not null.
+        vita_rom_trace("Before ROM chunk creation");
         kernel::chunk *rom_chunk = create<kernel::chunk>(mem_, nullptr, "ROM", 0,
             static_cast<address>(chunk_size), chunk_size, prot_read_write_exec, kernel::chunk_type::normal,
             kernel::chunk_access::rom, kernel::chunk_attrib::none, 0x00, false, chunk_base, rom_map_);
 
+        vita_rom_trace("ROM chunk creation returned");
         if (!rom_chunk) {
             LOG_ERROR(KERNEL, "Can't create ROM chunk!");
 

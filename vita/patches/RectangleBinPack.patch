@@ -1,0 +1,13 @@
+diff --git a/CMakeLists.txt b/CMakeLists.txt
+index 864f761..85ff9f1 100644
+--- a/CMakeLists.txt
++++ b/CMakeLists.txt
+@@ -15,7 +15,7 @@ add_library(${PROJECT_NAME}
+ )
+ 
+ add_library(RectangleBinPack::RectangleBinPack ALIAS ${PROJECT_NAME})
+-add_executable(${TEST_PROJECT_NAME} test/MaxRectsBinPackTest.cpp MaxRectsBinPack.cpp Rect.cpp)
++add_executable(${TEST_PROJECT_NAME} EXCLUDE_FROM_ALL test/MaxRectsBinPackTest.cpp MaxRectsBinPack.cpp Rect.cpp)
+ 
+ target_include_directories(${PROJECT_NAME} PUBLIC ${CMAKE_CURRENT_SOURCE_DIR})
+ target_include_directories(${TEST_PROJECT_NAME} PUBLIC ${CMAKE_CURRENT_SOURCE_DIR})

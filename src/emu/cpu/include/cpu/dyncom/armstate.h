@@ -31,7 +31,12 @@ namespace eka2l1::arm {
     class exclusive_monitor;
 }
 
+// PS Vita demo, 2026-12-24. Keep at least 2 MiB free for a translated block.
+#if defined(EKA2L1_VITA_DEMO)
+#define TRANS_CACHE_SIZE (4 * 1024 * 1024)
+#else
 #define TRANS_CACHE_SIZE (64 * 1024 * 2000)
+#endif
 
 // Signal levels
 enum { LOW = 0,

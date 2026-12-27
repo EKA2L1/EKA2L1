@@ -20,7 +20,7 @@ if (EKA2L1_IOS)
     set(DRIVERS_HWRM_IOS_SRC
             include/drivers/hwrm/backend/vibration_ios.h
             src/hwrm/backend/vibration_ios.mm)
-else()
+elseif (NOT EKA2L1_VITA)
     set(DRIVERS_CUBEB_SRC
             include/drivers/audio/backend/cubeb/audio_cubeb.h
             include/drivers/audio/backend/cubeb/stream_cubeb.h
@@ -67,7 +67,7 @@ endif ()
 
 add_library(drivers
         include/drivers/network/tls.h
-        src/network/tls.cpp
+        $<$<NOT:$<BOOL:${EKA2L1_VITA}>>:src/network/tls.cpp>
         include/drivers/itc.h
         include/drivers/driver.h
         include/drivers/audio/audio.h
@@ -104,9 +104,9 @@ add_library(drivers
         src/audio/dsp.cpp
         src/audio/player.cpp
         src/audio/stream.cpp
-        src/audio/backend/minibae/player_minibae.cpp
-        src/audio/backend/tinysoundfont/player_tsf.cpp
-        src/audio/backend/bae_platimpl.cpp
+        $<$<NOT:$<BOOL:${EKA2L1_VITA}>>:src/audio/backend/minibae/player_minibae.cpp>
+        $<$<NOT:$<BOOL:${EKA2L1_VITA}>>:src/audio/backend/tinysoundfont/player_tsf.cpp>
+        $<$<NOT:$<BOOL:${EKA2L1_VITA}>>:src/audio/backend/bae_platimpl.cpp>
         src/audio/backend/dsp_shared.cpp
         src/audio/backend/player_shared.cpp
         src/camera/camera_collection.cpp
@@ -168,10 +168,10 @@ else()
         include/drivers/input/backend/emu_controller_sdl2.h
         include/drivers/hwrm/backend/vibration_sdl2.h
         src/graphics/emu_window.cpp
-        src/input/backend/emu_controller_sdl2.cpp
+        $<$<NOT:$<BOOL:${EKA2L1_VITA}>>:src/input/backend/emu_controller_sdl2.cpp>
         src/input/emu_controller.cpp
-        src/hwrm/backend/vibration_sdl2.cpp
-        src/sdl2_scoping.cpp
+        $<$<NOT:$<BOOL:${EKA2L1_VITA}>>:src/hwrm/backend/vibration_sdl2.cpp>
+        $<$<NOT:$<BOOL:${EKA2L1_VITA}>>:src/sdl2_scoping.cpp>
         src/sdl2_scoping.h)
 
     # The desktop camera rides on Qt Multimedia, looked up in src/emu.
@@ -226,7 +226,7 @@ elseif(ANDROID)
         src/graphics/backend/context_egl_android.cpp
         src/graphics/backend/context_egl_android.h
     )
-else()
+elseif (NOT EKA2L1_VITA)
     find_package(X11 REQUIRED)
     find_package(OpenGL REQUIRED)
     find_package(Wayland REQUIRED EGL)
@@ -246,18 +246,19 @@ else()
 endif()
 
 # Make miniBAE build alone so that its include directories don't messed up system headers
-add_library(miniBAE_EMU STATIC ${MINIBAE_SHARED_SOURCES})
-target_include_directories(miniBAE_EMU
-    PRIVATE include/drivers/audio/backend/minibae ${MINIBAE_INTERNAL_INCLUDE_DIRS})
-target_link_libraries(miniBAE_EMU PRIVATE common)
+if (NOT EKA2L1_VITA)
+    add_library(miniBAE_EMU STATIC ${MINIBAE_SHARED_SOURCES})
+    target_include_directories(miniBAE_EMU
+        PRIVATE include/drivers/audio/backend/minibae ${MINIBAE_INTERNAL_INCLUDE_DIRS})
+    target_link_libraries(miniBAE_EMU PRIVATE common)
 
-# miniBAE is old C that assigns integers to pointers and calls functions before
-# declaring them. Clang 16 turned both into errors by default.
-if (NOT MSVC)
-    target_compile_options(miniBAE_EMU PRIVATE -Wno-int-conversion -Wno-implicit-function-declaration)
+    if (NOT MSVC)
+        target_compile_options(miniBAE_EMU PRIVATE -Wno-int-conversion -Wno-implicit-function-declaration)
+    endif()
+    target_link_libraries(drivers PRIVATE miniBAE_EMU)
 endif()
 
-target_link_libraries(drivers PRIVATE common glm miniBAE_EMU mbedtls)
+target_link_libraries(drivers PRIVATE common glm mbedtls)
 if (APPLE)
     target_sources(drivers PRIVATE src/network/tls_trust_apple.cpp)
     target_link_libraries(drivers PRIVATE "-framework Security" "-framework CoreFoundation")
@@ -266,7 +267,7 @@ elseif (WIN32)
     target_link_libraries(drivers PRIVATE crypt32)
 elseif (ANDROID)
     target_sources(drivers PRIVATE src/network/tls_trust_android.cpp)
-else()
+elseif (NOT EKA2L1_VITA)
     find_package(QT NAMES Qt6 Qt5 REQUIRED COMPONENTS Network)
     find_package(Qt${QT_VERSION_MAJOR} REQUIRED COMPONENTS Network)
     target_sources(drivers PRIVATE src/network/tls_trust_qt.cpp)
@@ -293,7 +294,7 @@ if (EKA2L1_IOS)
         "-framework CoreVideo"
         "-framework CoreGraphics"
         "-framework ImageIO")
-else()
+elseif (NOT EKA2L1_VITA)
     target_link_libraries(drivers PRIVATE cubeb glad)
 endif()
 if (EKA2L1_HAVE_FFMPEG)
@@ -302,7 +303,7 @@ if (EKA2L1_HAVE_FFMPEG)
 endif()
 if (ANDROID)
     target_link_libraries(drivers PRIVATE android)
-elseif (NOT EKA2L1_IOS)
+elseif (NOT EKA2L1_IOS AND NOT EKA2L1_VITA)
     target_link_libraries(drivers PRIVATE SDL2)
 endif()
 

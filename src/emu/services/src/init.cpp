@@ -1,3 +1,19 @@
+
+#if defined(__vita__)
+#include <cstdio>
+
+static void vita_service_trace(const char *msg) {
+    FILE *f = std::fopen("ux0:data/eka2l1/core.log", "a");
+    if (f) {
+        std::fprintf(f, "[SERVICE] %s\n", msg);
+        std::fflush(f);
+        std::fclose(f);
+    }
+}
+#else
+static void vita_service_trace(const char *) {}
+#endif
+
 /*
  * Copyright (c) 2018 EKA2L1 Team
  * 
@@ -287,74 +303,216 @@ namespace eka2l1 {
                 });
             }
 
+            vita_service_trace("Before fs_server");
             CREATE_SERVER_D(sys, fs_server);
-            CREATE_SERVER(sys, loader_server);
-            CREATE_SERVER(sys, shutdown_server);
+            vita_service_trace("OK fs_server");
+            {
+                vita_service_trace("Before loader_server");
+                CREATE_SERVER(sys, loader_server);
+                vita_service_trace("OK loader_server");
+            }
+            {
+                vita_service_trace("Before shutdown_server");
+                CREATE_SERVER(sys, shutdown_server);
+                vita_service_trace("OK shutdown_server");
+            }
 
             if (sys->get_symbian_version_use() == epocver::epoc70) {
                 // Platform services UIQ applications block on; the ROM starts them at boot.
-                CREATE_SERVER(sys, memory_manager_server);
-                CREATE_SERVER(sys, linnea_server);
+                {
+                    vita_service_trace("Before memory_manager_server");
+                    CREATE_SERVER(sys, memory_manager_server);
+                    vita_service_trace("OK memory_manager_server");
+                }
+                {
+                    vita_service_trace("Before linnea_server");
+                    CREATE_SERVER(sys, linnea_server);
+                    vita_service_trace("OK linnea_server");
+                }
             }
 
             if (sys->get_kernel_system()->is_eka1()) {
-                CREATE_SERVER(sys, camera_server);
+                {
+                    vita_service_trace("Before camera_server");
+                    CREATE_SERVER(sys, camera_server);
+                    vita_service_trace("OK camera_server");
+                }
             }
 
             config::state *cfg = sys->get_config();
 
-            CREATE_SERVER(sys, fbs_server);
-            CREATE_SERVER(sys, window_server);
-            CREATE_SERVER(sys, central_repo_server, [sys](central_repo &repo) {
+            {
+                vita_service_trace("Before fbs_server");
+                CREATE_SERVER(sys, fbs_server);
+                vita_service_trace("OK fbs_server");
+            }
+            {
+                vita_service_trace("Before window_server");
+                CREATE_SERVER(sys, window_server);
+                vita_service_trace("OK window_server");
+            }
+            {
+                vita_service_trace("Before central_repo_server");
+                CREATE_SERVER(sys, central_repo_server, [sys](central_repo &repo) {
                 provide_host_access_point(repo, sys->get_symbian_version_use());
                 epoc::initialize_input_language(repo, static_cast<std::uint32_t>(sys->get_system_language()));
             });
-            CREATE_SERVER(sys, featmgr_server);
+                vita_service_trace("OK central_repo_server");
+            }
+            {
+                vita_service_trace("Before featmgr_server");
+                CREATE_SERVER(sys, featmgr_server);
+                vita_service_trace("OK featmgr_server");
+            }
 
             if (cfg->enable_srv_rights)
-                CREATE_SERVER(sys, rights_server);
+                {
+                    vita_service_trace("Before rights_server");
+                    CREATE_SERVER(sys, rights_server);
+                    vita_service_trace("OK rights_server");
+                }
 
             if (cfg->enable_srv_sa)
-                CREATE_SERVER(sys, sa_server);
+                {
+                    vita_service_trace("Before sa_server");
+                    CREATE_SERVER(sys, sa_server);
+                    vita_service_trace("OK sa_server");
+                }
 
             if (cfg->enable_srv_drm)
-                CREATE_SERVER(sys, drm_helper_server);
+                {
+                    vita_service_trace("Before drm_helper_server");
+                    CREATE_SERVER(sys, drm_helper_server);
+                    vita_service_trace("OK drm_helper_server");
+                }
 
             // These needed to be HLEd
-            CREATE_SERVER(sys, applist_server);
-            CREATE_SERVER(sys, oom_ui_app_server);
-            CREATE_SERVER(sys, hwrm_server);
-            if (!sys->get_kernel_system()->is_eka1()) {
-                CREATE_SERVER(sys, haptics_server);
+            {
+                vita_service_trace("Before applist_server");
+                CREATE_SERVER(sys, applist_server);
+                vita_service_trace("OK applist_server");
             }
-            CREATE_SERVER(sys, view_server);
-            CREATE_SERVER(sys, remcon_server);
-            CREATE_SERVER(sys, etel_server);
-            CREATE_SERVER(sys, notifier_server);
-            CREATE_SERVER(sys, msv_server);
-
-            CREATE_SERVER(sys, sensor_server);
-
+            {
+                vita_service_trace("Before oom_ui_app_server");
+                CREATE_SERVER(sys, oom_ui_app_server);
+                vita_service_trace("OK oom_ui_app_server");
+            }
+            {
+                vita_service_trace("Before hwrm_server");
+                CREATE_SERVER(sys, hwrm_server);
+                vita_service_trace("OK hwrm_server");
+            }
             if (!sys->get_kernel_system()->is_eka1()) {
-                CREATE_SERVER(sys, lbs_server);
+                {
+                    vita_service_trace("Before haptics_server");
+                    CREATE_SERVER(sys, haptics_server);
+                    vita_service_trace("OK haptics_server");
+                }
+            }
+            {
+                vita_service_trace("Before view_server");
+                CREATE_SERVER(sys, view_server);
+                vita_service_trace("OK view_server");
+            }
+            {
+                vita_service_trace("Before remcon_server");
+                CREATE_SERVER(sys, remcon_server);
+                vita_service_trace("OK remcon_server");
+            }
+            {
+                vita_service_trace("Before etel_server");
+                CREATE_SERVER(sys, etel_server);
+                vita_service_trace("OK etel_server");
+            }
+            {
+                vita_service_trace("Before notifier_server");
+                CREATE_SERVER(sys, notifier_server);
+                vita_service_trace("OK notifier_server");
+            }
+            {
+                vita_service_trace("Before msv_server");
+                CREATE_SERVER(sys, msv_server);
+                vita_service_trace("OK msv_server");
             }
 
-            CREATE_SERVER(sys, connmonitor_server);
-            CREATE_SERVER(sys, nifman_server);
-            CREATE_SERVER(sys, drm_notifier_server);
-            CREATE_SERVER(sys, sisregistry_server);
-            CREATE_SERVER(sys, alarm_server);
-            CREATE_SERVER(sys, socket_server);
+            {
+                vita_service_trace("Before sensor_server");
+                CREATE_SERVER(sys, sensor_server);
+                vita_service_trace("OK sensor_server");
+            }
 
-            CREATE_SERVER(sys, comm_server);
-            CREATE_SERVER(sys, bt_server);
-            CREATE_SERVER(sys, btman_server);
-            CREATE_SERVER(sys, accessory_server);
+            if (!sys->get_kernel_system()->is_eka1()) {
+                {
+                    vita_service_trace("Before lbs_server");
+                    CREATE_SERVER(sys, lbs_server);
+                    vita_service_trace("OK lbs_server");
+                }
+            }
+
+            {
+                vita_service_trace("Before connmonitor_server");
+                CREATE_SERVER(sys, connmonitor_server);
+                vita_service_trace("OK connmonitor_server");
+            }
+            {
+                vita_service_trace("Before nifman_server");
+                CREATE_SERVER(sys, nifman_server);
+                vita_service_trace("OK nifman_server");
+            }
+            {
+                vita_service_trace("Before drm_notifier_server");
+                CREATE_SERVER(sys, drm_notifier_server);
+                vita_service_trace("OK drm_notifier_server");
+            }
+            {
+                vita_service_trace("Before sisregistry_server");
+                CREATE_SERVER(sys, sisregistry_server);
+                vita_service_trace("OK sisregistry_server");
+            }
+            {
+                vita_service_trace("Before alarm_server");
+                CREATE_SERVER(sys, alarm_server);
+                vita_service_trace("OK alarm_server");
+            }
+            {
+                vita_service_trace("Before socket_server");
+                CREATE_SERVER(sys, socket_server);
+                vita_service_trace("OK socket_server");
+            }
+
+            {
+                vita_service_trace("Before comm_server");
+                CREATE_SERVER(sys, comm_server);
+                vita_service_trace("OK comm_server");
+            }
+            {
+                vita_service_trace("Before bt_server");
+                CREATE_SERVER(sys, bt_server);
+                vita_service_trace("OK bt_server");
+            }
+            {
+                vita_service_trace("Before btman_server");
+                CREATE_SERVER(sys, btman_server);
+                vita_service_trace("OK btman_server");
+            }
+            {
+                vita_service_trace("Before accessory_server");
+                CREATE_SERVER(sys, accessory_server);
+                vita_service_trace("OK accessory_server");
+            }
 
             // Not really sure about this one
-            CREATE_SERVER(sys, keysound_server);
+            {
+                vita_service_trace("Before keysound_server");
+                CREATE_SERVER(sys, keysound_server);
+                vita_service_trace("OK keysound_server");
+            }
 
-            CREATE_SERVER(sys, eikappui_server);
+            {
+                vita_service_trace("Before eikappui_server");
+                CREATE_SERVER(sys, eikappui_server);
+                vita_service_trace("OK eikappui_server");
+            }
             // The AknIconServer HLE renders icons itself (lunasvg / mbm) instead of the guest
             // ROM server. It exists to work around N95-class S60v3 FP1 ROMs, whose guest icon
             // server rasterises scalable NVG menu icons through software OpenVG -- the emulator
@@ -365,28 +523,70 @@ namespace eka2l1 {
             // forcing them through it regresses their UI (blank Calculator). Only replace the
             // guest server where it is actually broken; let every other ROM keep its own.
             if (sys->get_symbian_version_use() == epocver::epoc93fp1) {
-                CREATE_SERVER(sys, akn_icon_server);
+                {
+                    vita_service_trace("Before akn_icon_server");
+                    CREATE_SERVER(sys, akn_icon_server);
+                    vita_service_trace("OK akn_icon_server");
+                }
             }
-            CREATE_SERVER(sys, akn_skin_server);
+            {
+                vita_service_trace("Before akn_skin_server");
+                CREATE_SERVER(sys, akn_skin_server);
+                vita_service_trace("OK akn_skin_server");
+            }
 
-            CREATE_SERVER(sys, system_agent_server);
-            CREATE_SERVER(sys, unipertar_server);
+            {
+                vita_service_trace("Before system_agent_server");
+                CREATE_SERVER(sys, system_agent_server);
+                vita_service_trace("OK system_agent_server");
+            }
+            {
+                vita_service_trace("Before unipertar_server");
+                CREATE_SERVER(sys, unipertar_server);
+                vita_service_trace("OK unipertar_server");
+            }
 
             if (sys->get_symbian_version_use() >= epocver::epoc95) {
-                CREATE_SERVER(sys, timezone_server);
+                {
+                    vita_service_trace("Before timezone_server");
+                    CREATE_SERVER(sys, timezone_server);
+                    vita_service_trace("OK timezone_server");
+                }
             }
 
             if (sys->get_symbian_version_use() <= epocver::eka2) {
-                CREATE_SERVER(sys, redir_server);
-                CREATE_SERVER(sys, backup_old_server);
+                {
+                    vita_service_trace("Before redir_server");
+                    CREATE_SERVER(sys, redir_server);
+                    vita_service_trace("OK redir_server");
+                }
+                {
+                    vita_service_trace("Before backup_old_server");
+                    CREATE_SERVER(sys, backup_old_server);
+                    vita_service_trace("OK backup_old_server");
+                }
             } else {
-                CREATE_SERVER(sys, goom_monitor_server);
-                CREATE_SERVER(sys, alf_streamer_server);
-                CREATE_SERVER(sys, dm_domain_server);
+                {
+                    vita_service_trace("Before goom_monitor_server");
+                    CREATE_SERVER(sys, goom_monitor_server);
+                    vita_service_trace("OK goom_monitor_server");
+                }
+                {
+                    vita_service_trace("Before alf_streamer_server");
+                    CREATE_SERVER(sys, alf_streamer_server);
+                    vita_service_trace("OK alf_streamer_server");
+                }
+                {
+                    vita_service_trace("Before dm_domain_server");
+                    CREATE_SERVER(sys, dm_domain_server);
+                    vita_service_trace("OK dm_domain_server");
+                }
 
                 // MMF server family
                 {
+                    vita_service_trace("Before MMF device server");
                     std::unique_ptr<service::server> dev_serv = std::make_unique<mmf_dev_server>(sys);
+                    vita_service_trace("Before MMF audio server");
                     std::unique_ptr<service::server> aud_serv = std::make_unique<mmf_audio_server>(sys,
                         reinterpret_cast<mmf_dev_server *>(dev_serv.get()));
 
@@ -396,8 +596,12 @@ namespace eka2l1 {
                 }
             }
 
+            vita_service_trace("Before system properties");
             epoc::initialize_system_properties(sys, cfg);
+            vita_service_trace("OK system properties");
+            vita_service_trace("Before host app launch");
             init_symbian_app_launch_to_host_launch(sys);
+            vita_service_trace("OK host app launch");
         }
         
         // Processes the UIQ 3 startup sequence launches before any application, in its order.

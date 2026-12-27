@@ -18,7 +18,9 @@
  */
 
 #include <services/notifier/queries.h>
+#if !defined(__vita__)
 #include <services/notifier/bluetooth.h>
+#endif
 #include <services/ui/plugins/keylocknof.h>
 #include <services/ui/plugins/notenof.h>
 
@@ -27,7 +29,9 @@ namespace eka2l1::epoc::notifier {
 #define ADD_PLUGIN(name) plugins.push_back(std::make_unique<name>(kern))
         ADD_PLUGIN(note_display_plugin);
         ADD_PLUGIN(keylock_plugin);
+#if !defined(__vita__)
         ADD_PLUGIN(bluetooth_device_selection_plugin);
+#endif
 #undef ADD_PLUGIN
 
         std::sort(plugins.begin(), plugins.end(), [](const plugin_instance &lhs, const plugin_instance &rhs) {

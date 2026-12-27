@@ -121,7 +121,11 @@ namespace eka2l1::common {
 #if EKA2L1_PLATFORM(DARWIN)
         pthread_setname_np(thread_name);
 #else
+#if !defined(__vita__)
         pthread_setname_np(pthread_self(), thread_name);
+#else
+        (void)thread_name;
+#endif
 #endif
     }
 

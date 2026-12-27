@@ -46,7 +46,12 @@ namespace eka2l1::arm::r12l1 {
         }
     };
 
-    static constexpr std::uint32_t TLB_LOOKUP_BIT_COUNT = 9;
+    static constexpr std::uint32_t TLB_LOOKUP_BIT_COUNT =
+#ifdef __vita__
+        12;
+#else
+        9;
+#endif
     static constexpr std::uint32_t TLB_ENTRY_COUNT = 1 << TLB_LOOKUP_BIT_COUNT;
     static constexpr std::uint32_t TLB_ENTRY_MASK = TLB_ENTRY_COUNT - 1;
 

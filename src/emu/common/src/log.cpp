@@ -332,7 +332,7 @@ namespace eka2l1 {
         };
 
         void setup_log(std::shared_ptr<base_logger> gui_logger) {
-            const host_path log_file_name("EKA2L1.log");
+            const host_path log_file_name("ux0:data/eka2l1/EKA2L1.log");
             const host_path log_file_name_prev("EKA2L1_TakeThis.log");
 
             if (common::exists(log_file_name)) {
@@ -375,6 +375,20 @@ namespace eka2l1 {
 
             // Setup the filterings
             filterings = std::make_unique<log_filterings>();
+#ifdef __vita__
+            bool verbose = false;
+            if (FILE *f = fopen(
+                    "ux0:data/eka2l1/verbose.txt", "r")) {
+                verbose = true;
+                fclose(f);
+            }
+
+            if (!verbose) {
+                filterings->reset_all(spdlog::level::err);
+                spdlog::set_level(spdlog::level::err);
+                spd_logger->flush_on(spdlog::level::err);
+            }
+#endif
             already_setup = true;
         }
         

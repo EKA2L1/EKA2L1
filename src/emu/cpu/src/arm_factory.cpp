@@ -35,7 +35,7 @@
 #endif
 #define EKA2L1_CPU_HAS_DYNARMIC (!EKA2L1_ARCH(ARM) && (!EKA2L1_PLATFORM(IOS) || EKA2L1_IOS_DYNARMIC) && !EKA2L1_CPU_DYNCOM_ONLY_BUILD)
 
-#if EKA2L1_ARCH(ARM)
+#if EKA2L1_ARCH(ARM) && !EKA2L1_CPU_DYNCOM_ONLY_BUILD
 #include <cpu/12l1r/arm_12l1r.h>
 #elif EKA2L1_CPU_HAS_DYNARMIC
 #include <cpu/arm_dynarmic.h>
@@ -86,7 +86,7 @@ namespace eka2l1::arm {
 #else
         return false;
 #endif
-#elif EKA2L1_ARCH(ARM)
+#elif EKA2L1_ARCH(ARM) && !EKA2L1_CPU_DYNCOM_ONLY_BUILD
         // 32-bit ARM hosts use 12l1r rather than dynarmic, treat as JIT-capable.
         return true;
 #elif EKA2L1_CPU_HAS_DYNARMIC
@@ -123,7 +123,7 @@ namespace eka2l1::arm {
             resolved = arm_emulator_type::dyncom;
         }
 
-#if !EKA2L1_ARCH(ARM)
+#if !EKA2L1_ARCH(ARM) || EKA2L1_CPU_DYNCOM_ONLY_BUILD
         if (requested == arm_emulator_type::r12l1) {
             reason = "the 12l1r recompiler needs a 32-bit ARM host";
             resolved = arm_emulator_type::dyncom;
@@ -156,7 +156,7 @@ namespace eka2l1::arm {
         case arm_emulator_type::unicorn:
             return nullptr;
 
-#if EKA2L1_ARCH(ARM)
+#if EKA2L1_ARCH(ARM) && !EKA2L1_CPU_DYNCOM_ONLY_BUILD
         case arm_emulator_type::r12l1:
             return std::make_unique<r12l1_core>(monitor, 12);
 #elif EKA2L1_CPU_HAS_DYNARMIC
@@ -190,7 +190,7 @@ namespace eka2l1::arm {
         case arm_emulator_type::dyncom:
             return std::make_unique<r12l1::exclusive_monitor>(core_count);
 
-#if EKA2L1_ARCH(ARM)
+#if EKA2L1_ARCH(ARM) && !EKA2L1_CPU_DYNCOM_ONLY_BUILD
         case arm_emulator_type::r12l1:
             return std::make_unique<r12l1::exclusive_monitor>(core_count);
 #elif EKA2L1_CPU_HAS_DYNARMIC

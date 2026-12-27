@@ -153,10 +153,26 @@ namespace eka2l1::arm::r12l1::decoder {
             using Iota = std::make_index_sequence<args_count>;
 
             const auto [mask, expect] = get_mask_and_expect(bitstring);
-            const auto [arg_masks, arg_shifts] = get_arg_info<args_count>(bitstring);
-            const auto proxy_fn = visitor_caller<FnT>::Make(Iota(), fn, arg_masks, arg_shifts);
+            if constexpr (args_count == 0) {
+                const auto proxy_fn =
+                    visitor_caller<FnT>::Make(
+                        Iota(), fn,
+                        std::array<opcode_type, 0>{},
+                        std::array<size_t, 0>{});
 
-            return MatcherT(name, mask, expect, proxy_fn);
+                return MatcherT(
+                    name, mask, expect, proxy_fn);
+            } else {
+                const auto [arg_masks, arg_shifts] =
+                    get_arg_info<args_count>(bitstring);
+
+                const auto proxy_fn =
+                    visitor_caller<FnT>::Make(
+                        Iota(), fn, arg_masks, arg_shifts);
+
+                return MatcherT(
+                    name, mask, expect, proxy_fn);
+            }
         }
     };
 

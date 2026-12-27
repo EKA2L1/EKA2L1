@@ -1,3 +1,8 @@
+#if defined(__vita__)
+#ifndef PATH_MAX
+#define PATH_MAX 260
+#endif
+#endif
 /*
  * Copyright (c) 2019 EKA2L1 Team
  * 
@@ -89,10 +94,14 @@ namespace eka2l1::common {
             return { 0, false };
         }
 
+#if defined(__vita__)
+        return { 0, local_time.tm_isdst > 0 };
+#else
         return {
             static_cast<int>(local_time.tm_gmtoff),
             local_time.tm_isdst > 0
         };
+#endif
 #endif
     }
 
@@ -137,7 +146,7 @@ namespace eka2l1::common {
                 return result;
             }
         }
-#elif EKA2L1_PLATFORM(POSIX)
+#elif EKA2L1_PLATFORM(POSIX) && !defined(__vita__)
         char link_target[PATH_MAX + 1]{};
         const ssize_t length = readlink("/etc/localtime", link_target, PATH_MAX);
         if (length > 0) {
@@ -158,9 +167,11 @@ namespace eka2l1::common {
             return _tzname[local_time.tm_isdst > 0 ? 1 : 0];
         }
 #else
+#if !defined(__vita__)
         if (localtime_r(&current_time, &local_time) && local_time.tm_zone) {
             return local_time.tm_zone;
         }
+#endif
 #endif
         return "UTC";
     }

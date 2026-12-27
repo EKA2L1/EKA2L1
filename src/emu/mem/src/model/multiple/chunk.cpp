@@ -1,3 +1,4 @@
+#include <cstdio>
 /*
  * Copyright (c) 2019 EKA2L1 Team.
  * 
@@ -352,6 +353,17 @@ namespace eka2l1::mem {
             const int offset = chunk_sec->alloc_.allocate_from(0, max_page, false);
 
             if (offset == -1 || max_page != requested_pages) {
+#if defined(__vita__)
+                if (FILE *f = fopen("ux0:data/eka2l1/core.log", "a")) {
+                    fprintf(f,
+                        "[MEM] Guest allocation FAILED: size=%lu pages=%d available=%d offset=%d flags=0x%x\n",
+                        static_cast<unsigned long>(create_info.size),
+                        requested_pages, max_page, offset,
+                        static_cast<unsigned>(create_info.flags));
+                    fclose(f);
+                }
+#endif
+
                 if (offset != -1) {
                     chunk_sec->alloc_.deallocate(offset, max_page);
                 }
@@ -397,6 +409,15 @@ namespace eka2l1::mem {
         }
 
         if (!host_base_) {
+#if defined(__vita__)
+            if (FILE *f = fopen("ux0:data/eka2l1/core.log", "a")) {
+                fprintf(f,
+                    "[MEM] Host allocation FAILED: size=%lu base=0x%x\n",
+                    static_cast<unsigned long>(max_size_),
+                    static_cast<unsigned>(base_));
+                fclose(f);
+            }
+#endif
             return MEM_MODEL_CHUNK_ERR_NO_MEM;
         }
 

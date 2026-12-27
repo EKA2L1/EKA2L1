@@ -184,18 +184,18 @@ add_library(epocservs
         src/audio/mmf/audio.cpp
         src/audio/mmf/dev.cpp
         src/backup/backup.cpp
-        src/bluetooth/protocols/btlink/resolver_inet.cpp
-        src/bluetooth/protocols/l2cap/socket_inet.cpp
-        src/bluetooth/protocols/rfcomm/rfcomm_inet.cpp
+        $<$<NOT:$<BOOL:${EKA2L1_VITA}>>:src/bluetooth/protocols/btlink/resolver_inet.cpp>
+        $<$<NOT:$<BOOL:${EKA2L1_VITA}>>:src/bluetooth/protocols/l2cap/socket_inet.cpp>
+        $<$<NOT:$<BOOL:${EKA2L1_VITA}>>:src/bluetooth/protocols/rfcomm/rfcomm_inet.cpp>
         src/bluetooth/protocols/sdp/pdu_builder.cpp
-        src/bluetooth/protocols/sdp/sdp_inet.cpp
-        src/bluetooth/protocols/asker_inet.cpp
-        src/bluetooth/protocols/base_inet.cpp
-        src/bluetooth/protocols/btmidman_lan_matching.cpp
-        src/bluetooth/protocols/btmidman_proxserv_matching.cpp
-        src/bluetooth/protocols/btmidman_inet.cpp
+        $<$<NOT:$<BOOL:${EKA2L1_VITA}>>:src/bluetooth/protocols/sdp/sdp_inet.cpp>
+        $<$<NOT:$<BOOL:${EKA2L1_VITA}>>:src/bluetooth/protocols/asker_inet.cpp>
+        $<$<NOT:$<BOOL:${EKA2L1_VITA}>>:src/bluetooth/protocols/base_inet.cpp>
+        $<$<NOT:$<BOOL:${EKA2L1_VITA}>>:src/bluetooth/protocols/btmidman_lan_matching.cpp>
+        $<$<NOT:$<BOOL:${EKA2L1_VITA}>>:src/bluetooth/protocols/btmidman_proxserv_matching.cpp>
+        $<$<NOT:$<BOOL:${EKA2L1_VITA}>>:src/bluetooth/protocols/btmidman_inet.cpp>
         src/bluetooth/protocols/common.cpp
-        src/bluetooth/protocols/overall.cpp
+        $<$<NOT:$<BOOL:${EKA2L1_VITA}>>:src/bluetooth/protocols/overall.cpp>
         src/bluetooth/bt.cpp
         src/bluetooth/btman.cpp
         src/bluetooth/btmidman.cpp
@@ -204,9 +204,9 @@ add_library(epocservs
         src/centralrepo/repo.cpp
         src/camera/camera.cpp
         src/comm/comm.cpp
-        src/internet/protocols/overall.cpp
-        src/internet/protocols/resolver.cpp
-        src/internet/protocols/socket.cpp
+        $<$<NOT:$<BOOL:${EKA2L1_VITA}>>:src/internet/protocols/overall.cpp>
+        $<$<NOT:$<BOOL:${EKA2L1_VITA}>>:src/internet/protocols/resolver.cpp>
+        $<$<NOT:$<BOOL:${EKA2L1_VITA}>>:src/internet/protocols/socket.cpp>
         src/internet/browser.cpp
         src/internet/accesspoints.cpp
         src/internet/connmonitor.cpp
@@ -265,7 +265,7 @@ add_library(epocservs
         src/msv/registry.cpp
         src/msv/store.cpp
         src/notifier/notifier.cpp
-        src/notifier/bluetooth.cpp
+        $<$<NOT:$<BOOL:${EKA2L1_VITA}>>:src/notifier/bluetooth.cpp>
         src/notifier/queries.cpp
         src/notifier/message_query.cpp
         src/posix/posix.cpp
@@ -384,6 +384,6 @@ endif()
 
 if (APPLE)
         target_sources(epocservs PRIVATE src/bluetooth/protocols/mdns_dnssd.cpp)
-else()
+elseif(NOT EKA2L1_VITA)
         target_sources(epocservs PRIVATE src/bluetooth/protocols/mdns_socket.cpp)
 endif()

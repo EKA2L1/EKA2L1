@@ -951,6 +951,13 @@ SQLITE_PRIVATE const char **sqlite3CompileOptions(int *pnOpt){
 #define HAVE_FCHOWN 1
 #define HAVE_READLINK 1
 #define HAVE_LSTAT 1
+
+#if defined(__vita__)
+#undef HAVE_FCHOWN
+#undef HAVE_READLINK
+#undef HAVE_LSTAT
+#endif
+
 #endif /* defined(_WRS_KERNEL) */
 
 /************** End of vxworks.h *********************************************/

@@ -1313,7 +1313,15 @@ namespace eka2l1::arm::r12l1 {
         common::armgen::arm_reg lhs_real = reg_index_to_gpr(n);
         common::armgen::operand2 rhs(imm8, static_cast<std::uint8_t>(rotate));
 
-        common::armgen::arm_reg lhs_mapped = reg_supplier_.map(lhs_real, 0);
+        common::armgen::arm_reg lhs_mapped = ALWAYS_SCRATCH2;
+
+        if (lhs_real == common::armgen::R15) {
+            big_block_->MOVI2R(
+                lhs_mapped,
+                crr_block_->current_address() + 8);
+        } else {
+            lhs_mapped = reg_supplier_.map(lhs_real, 0);
+        }
 
         big_block_->TST(lhs_mapped, rhs);
         cpsr_nzcvq_changed();

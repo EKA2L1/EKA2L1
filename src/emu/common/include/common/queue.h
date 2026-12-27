@@ -192,6 +192,10 @@ namespace eka2l1 {
             queue_empty_cond_.notify_one();
         }
 
+        bool is_aborted() const {
+            return abort_.load();
+        }
+
         std::optional<T> pop(const int ms = 0) {
             T item{ T() };
 

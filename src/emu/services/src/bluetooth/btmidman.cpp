@@ -17,7 +17,9 @@
  * along with this program. If not, see <http://www.gnu.org/licenses/>.
  */
 
+#if !defined(__vita__)
 #include <services/bluetooth/protocols/btmidman_inet.h>
+#endif
 #include <services/bluetooth/btmidman.h>
 
 namespace eka2l1::epoc::bt {
@@ -27,6 +29,10 @@ namespace eka2l1::epoc::bt {
     }
     
     std::unique_ptr<midman> make_bluetooth_midman(const eka2l1::config::state &conf, const std::uint32_t reserved_stack_type) {
+#if defined(__vita__)
+        return nullptr;
+#else
         return std::make_unique<midman_inet>(conf);
+#endif
     }
 }

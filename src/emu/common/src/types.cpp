@@ -30,7 +30,19 @@
 #include <cassert>
 #include <cwctype>
 
+#if defined(__vita__)
+#ifndef PROT_NONE
+#define PROT_NONE 0
+#define PROT_READ 1
+#define PROT_WRITE 2
+#define PROT_EXEC 4
+#endif
+#endif
+
 int translate_protection(prot cprot) {
+#if defined(__vita__)
+    return static_cast<int>(cprot);
+#endif
     int tprot = 0;
 
     // TODO: Remove horrible ifelse and replace with switchs :(

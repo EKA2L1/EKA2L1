@@ -1,3 +1,4 @@
+#include <cstdio>
 /*
  * Copyright (c) 2018 EKA2L1 Team.
  * 
@@ -836,6 +837,16 @@ namespace eka2l1::epoc {
 
     BRIDGE_FUNC(void, message_complete, std::int32_t msg_handle, std::int32_t val) {
         ipc_msg_ptr msg = kern->get_msg(msg_handle);
+#if defined(__vita__)
+        if (msg && msg->own_thr && kern->crr_thread()) {
+            LOG_TRACE(KERNEL,
+                "[VITA COMPLETE] caller={} client={} opcode={} result={} handle={}",
+                kern->crr_thread()->name(),
+                msg->own_thr->name(),
+                msg->function, val, msg_handle);
+        }
+#endif
+
 
         if (msg->request_sts) {
             epoc::request_status *status = msg->request_sts.get(msg->own_thr->owning_process());
@@ -1393,6 +1404,9 @@ namespace eka2l1::epoc {
         }
 
         if (ss->is_server_terminated()) {
+            #if defined(__vita__)
+            LOG_TRACE(KERNEL, "[VITA IPC] Send failed: server terminated, client: {}", kern->crr_thread()->name());
+#endif
             return epoc::error_server_terminated;
         }
 
@@ -1435,7 +1449,24 @@ namespace eka2l1::epoc {
         kernel::thread *thr = kern->crr_thread();
         LOG_TRACE(KERNEL, "Leave started! Guess leave code: {}", static_cast<std::int32_t>(kern->get_cpu()->get_reg(0)));
 
+        
+#ifdef __vita__
+        auto *cpu = kern->get_cpu();
+
+        LOG_ERROR(KERNEL,
+            "[VITA LEAVE] code={} PC=0x{:08X} LR=0x{:08X} SP=0x{:08X} CPSR=0x{:08X}",
+            static_cast<std::int32_t>(cpu->get_reg(0)),
+            cpu->get_pc(), cpu->get_lr(),
+            cpu->get_reg(13), cpu->get_cpsr());
+
+        LOG_ERROR(KERNEL,
+            "[VITA LEAVE] R1=0x{:08X} R2=0x{:08X} R3=0x{:08X}",
+            cpu->get_reg(1), cpu->get_reg(2),
+            cpu->get_reg(3));
+#endif
+
         thr->increase_leave_depth();
+
 
         return current_local_data(kern)->trap_handler;
     }
@@ -1511,6 +1542,30 @@ namespace eka2l1::epoc {
         if ((access == decltype(access)::global) && ((!name) || (name->get_length() == 0))) {
             att = kernel::chunk_attrib::anonymous;
         }
+
+#if defined(__vita__)
+        if (create_info.max_size >= 32 * 1024 * 1024) {
+            const auto original_max = create_info.max_size;
+
+            if (access == kernel::chunk_access::local &&
+                create_info.initial_bottom == 0 &&
+                create_info.initial_top <= 16 * 1024 * 1024 &&
+                type != kernel::chunk_type::double_ended) {
+                create_info.max_size = 16 * 1024 * 1024;
+            }
+
+            if (FILE *f = fopen("ux0:data/eka2l1/core.log", "a")) {
+                fprintf(f,
+                    "[CHUNK] Requested=%lu bottom=%lu top=%lu actual=%lu att=0x%x\\n",
+                    static_cast<unsigned long>(original_max),
+                    static_cast<unsigned long>(create_info.initial_bottom),
+                    static_cast<unsigned long>(create_info.initial_top),
+                    static_cast<unsigned long>(create_info.max_size),
+                    static_cast<unsigned>(create_info.att));
+                fclose(f);
+            }
+        }
+#endif
 
         const auto chunk_res = kern->create_and_add<kernel::chunk>(
             owner == epoc::owner_process ? kernel::owner_type::process : kernel::owner_type::thread,
@@ -2380,6 +2435,15 @@ namespace eka2l1::epoc {
     }
 
     BRIDGE_FUNC(std::int32_t, thread_kill, kernel::handle h, kernel::entity_exit_type etype, std::int32_t reason, eka2l1::ptr<desc8> reason_des) {
+#if defined(__vita__)
+        if (kern->crr_thread()) {
+            LOG_TRACE(KERNEL,
+                "[VITA KILL] caller={} handle={} type={} reason={}",
+                kern->crr_thread()->name(),
+                h, static_cast<int>(etype), reason);
+        }
+#endif
+
         thread_ptr thr = kern->get<kernel::thread>(h);
 
         if (!thr) {

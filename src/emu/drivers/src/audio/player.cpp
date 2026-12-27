@@ -1,3 +1,4 @@
+#include <cstring>
 /*
  * Copyright (c) 2020 EKA2L1 Team.
  * 
@@ -21,8 +22,12 @@
 #if EKA2L1_HAS_FFMPEG
 #include <drivers/audio/backend/ffmpeg/player_ffmpeg.h>
 #endif
+#if !defined(__vita__)
 #include <drivers/audio/backend/minibae/player_minibae.h>
+#endif
+#if !defined(__vita__)
 #include <drivers/audio/backend/tinysoundfont/player_tsf.h>
+#endif
 #include <drivers/audio/backend/wmf/player_wmf.h>
 #include <drivers/audio/player.h>
 
@@ -59,10 +64,18 @@ namespace eka2l1::drivers {
             return std::make_unique<player_wmf>(aud);
 #endif
         case player_type_minibae:
+#if defined(__vita__)
+            return nullptr;
+#else
             return std::make_unique<player_minibae>(aud);
+#endif
 
         case player_type_tsf:
+#if defined(__vita__)
+            return nullptr;
+#else
             return std::make_unique<player_tsf>(aud);
+#endif
 
 #if EKA2L1_HAS_FFMPEG
         case player_type_ffmpeg:

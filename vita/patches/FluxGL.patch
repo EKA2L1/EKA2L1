@@ -1,0 +1,44 @@
+diff --git a/source/custom_shaders.c b/source/custom_shaders.c
+index 56b0225..031a7e6 100644
+--- a/source/custom_shaders.c
++++ b/source/custom_shaders.c
+@@ -1,3 +1,15 @@
++
++#include <stdio.h>
++
++static void flux_vita_trace(const char *msg) {
++    FILE *f = fopen("ux0:data/eka2l1/fluxgl.log", "a");
++    if (f) {
++        fprintf(f, "%s\n", msg);
++        fflush(f);
++        fclose(f);
++    }
++}
++
+ /*
+  * This file is part of vitaGL
+  * Copyright 2017-2023 Rinnegatamante
+@@ -2095,10 +2107,14 @@ void glShaderBinary(GLsizei count, const GLuint *handles, GLenum binaryFormat, c
+ }
+ 
+ void glCompileShader(GLuint handle) {
++    flux_vita_trace("glCompileShader entered");
++
+ 	THREAD_SAFE()
+ 
+ 	// If vitaShaRK is not enabled, we try to initialize it
+ 	if (!is_shark_online && !start_shader_compiler()) {
++        flux_vita_trace("VitaShaRK initialization FAILED");
++
+ 		SET_GL_ERROR(GL_INVALID_OPERATION)
+ 	}
+ 	
+@@ -2489,6 +2505,8 @@ void glGetProgramiv(GLuint progr, GLenum pname, GLint *params) {
+ }
+ 
+ void glLinkProgram(GLuint progr) {
++    flux_vita_trace("glLinkProgram entered");
++
+ 	THREAD_SAFE()
+ 
+ 	// Grabbing passed program

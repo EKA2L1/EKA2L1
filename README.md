@@ -1,65 +1,49 @@
-<div class="header">
-  <p align="center">
-     <img src="https://i.imgur.com/FasrbKV.png" width="256">
-     <!-- Margin not working for some reasons! Tried to fix it by searching but not working! Feel free to submit a patch! -->
-     &nbsp;
-     <!-- Old link: https://femto.pw/rasu.gif -->
-     <img src="https://raw.githubusercontent.com/EKA2L1/eka2l1.github.io/main/assets/main/logo.gif">
-  </p>
+# EKA2L1 • PS Vita
 
-  <p align="center">
-    <a href="https://github.com/EKA2L1/EKA2L1/actions?query=branch%3Amaster"><img src="https://github.com/eka2l1/eka2l1/workflows/C/C++%20CI/badge.svg"></a>
-    <a href="https://crowdin.com/project/eka2l1"><img src="https://badges.crowdin.net/eka2l1/localized.svg"></a>
-  </p>
+**Experimental PS Vita port by [Lukemcpe](https://github.com/Lukemcpe)** · [По-русски](vita/README.ru.md) · [Build instructions](#build-the-vpk) · [Original EKA2L1 README](README.upstream.md)
 
-  <h3 align="center">Symbian OS/N-Gage emulator, written in C++ 17.</h3>
-</div>
+This fork brings the [EKA2L1](https://github.com/EKA2L1/EKA2L1) ARM interpreter to PS Vita homebrew. **Demo 0.1** runs a small interactive ARMv4T program and calls two functions from the project's Symbian 8.1a test DLL. Commercial N-Gage games, SIS packages and arbitrary Symbian apps cannot run yet.
 
----
+![The guest draws a ship over a sunset. The Vita front end shows the E32 DLL check, frame count and program counter.](vita/assets/demo.png)
 
-The emulator *emulates* Symbian OS/N-Gage's kernel, and *reimplement* most of its critical app servers and libraries. 
+*Frame captured from the ARM executable with simulated Vita system calls. Testing on a physical PS Vita is pending.*
 
-### Download Builds/Artifacts:
+## What the demo runs
 
-- Builds/Artifacts for Windows, OSX, Linux and Android are provided through Github Actions. Click on the [***Releases***](https://github.com/EKA2L1/EKA2L1/releases/tag/continous) section to get the newest stable build.
+- Dyncom executes ARM and Thumb code. The guest reads input, calls TickCount and draws a 208 × 176 image. The Vita front end scales it 3× and draws the diagnostics panel.
+- At startup, the demo checks `E32Dll` and export 7 (`VibraSettings`) in the bundled [VibraCtrl DLL](src/patch/vibractrl). These two calls need no import resolution.
+- An optional inspector reads the header of a local E32 file. Your file is never executed.
 
-    - **Note:** There's no official maintainer for OSX and Linux versions of the emulator. Please report to the developers through issues if versions for these OSes are not working.
+## Build the VPK
 
-### Compatibility:
-- At the moment the emulator supports:
-    - Almost all official N-Gage/N-Gage 2.0 official libraries
-    - Most of Symbian's game libraries from S60v1 to Symbian Belle
-    - A limited subsets of Symbian applications.
+Use Linux or WSL with Git, CMake, Ninja and the hard-float [VitaSDK](https://vitasdk.org/). Set `VITASDK` to your SDK directory. The Vita target builds directly from this repository without downloading submodules or a phone ROM.
 
-- Compatibility for the games and software that can (and can't) run on the emulator can be verified [**here**](https://github.com/EKA2L1/Compatibility-List)
+```sh
+git clone --depth 1 https://github.com/Lukemcpe/EKA2L1-PSVITA.git
+cd EKA2L1-PSVITA
+export VITASDK=/usr/local/vitasdk
+export PATH="$VITASDK/bin:$PATH"
+cmake -S vita -B build/vita -G Ninja -DCMAKE_TOOLCHAIN_FILE="$VITASDK/share/vita.toolchain.cmake"
+cmake --build build/vita -j4
+```
 
-### Links
+Install `build/vita/EKA2L1-Vita-0.1.vpk` with VitaShell. The title ID is `LKEK00001`. Look for **E32 DLL PASS**, a moving scene and an increasing frame count.
 
-For more information, discussion and support, please visit these links:
+| Control | Action |
+| --- | --- |
+| D-pad or left stick | Move the ship |
+| Hold Cross | Boost |
+| Start | Pause or resume |
+| Select | Toggle the header inspector |
 
-- [**Homepage**](https://eka2l1.github.io/)
-- [**Emulator Wiki**](https://eka2l1.miraheze.org/wiki/Main_Page)
-- [**Discord server**](https://discord.gg/5Bm5SJ9)
+Put an optional E32 file at `ux0:data/eka2l1/probe.exe`. Reopen the inspector after changing the file. If the demo crashes, save `ux0:data/eka2l1/vita-demo.log` before restarting. The next launch replaces the log.
 
-### Screenshots
+## Development
 
-Calculator (5530)                                               |  High Seize                                                   |          Dirk Dagger
-:--------------------------------------------------------------:|:-------------------------------------------------------------:|:-----------------------------------------------:
-![calculator](screenshots/0.0.8/screenshot_008_calculator.jpg)  | ![highseize](screenshots/0.0.8/screenshot_008_highseize.jpg)  | ![dirkdagger1](screenshots/0.0.8/screenshot_008_dirkdagger1.jpg)
+The [Vita directory](vita/) contains the front end, guest program and tests. The standalone build reuses [Dyncom](src/emu/cpu/src/dyncom) and the upstream E32 structures. Only the demo target uses a 4 MiB translation cache. The next milestone is an EKA1 loader that can relocate a program and resolve one DLL import.
 
-The Big Roll in Paradise                                 | Mega Monster       
-:-------------------------------------------------------:|:-----------------------------------------------------------------:
-![BigRoll](screenshots/0.0.8/screenshot_008_bigroll.jpg) | ![MegaMonster](screenshots/0.0.8/screenshot_008_megamonster.jpg)
+For local tests and the memory map, see [developer notes](vita/README.md). For the desktop and mobile emulator, see [upstream build instructions](BUILDING.md).
 
-### Donations
+## Credits and license
 
-From 2022, developing the emulator has shifted to become a part-time hobby and sometimes not actively maintained in months, since the compatibility for most popular games and Symbian operating systems have been satisfied.
-
-Still, if you feel like our work has benefited you much and you want to support or give us some cheers, feel free to donate to two developers that maintain the PC/Android version by visiting the **Sponsor this project** section of the Github page.
-
-Visit this [link](https://eka2l1.github.io/quickstart/donation/) for more information.
-
-  -------------
- *GIFs are provided by [**Stranno**](https://www.youtube.com/user/9esferas1)!*
- 
- *Logo is designed and drawn by dmolina007 and Frenesi!*
+Based on [EKA2L1 revision a487fca](https://github.com/EKA2L1/EKA2L1/commit/a487fca2b4d1a8860a5ddfe98580d6d9878bbf8a). Thanks to the EKA2L1 contributors, the Citra project and the VitaSDK community. This is an independent fork. See [GPLv3](LICENSE) and the license notices in individual files.

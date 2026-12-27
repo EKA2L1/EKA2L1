@@ -287,6 +287,10 @@ namespace eka2l1 {
             obj_type = object_type::thread;
             state = thread_state::create; // Suspended.
 
+#if defined(__vita__)
+            stack_size += 16 * 1024;
+#endif
+
             // Stack size is rounded to page unit in actual kernel
             stack_size = static_cast<int>(common::align(static_cast<std::size_t>(stack_size), mem->get_page_size()));
 
@@ -601,6 +605,13 @@ namespace eka2l1 {
 
         bool thread::kill(const entity_exit_type the_exit_type, const std::u16string &category,
             const std::int32_t reason) {
+#if defined(__vita__)
+            LOG_TRACE(KERNEL,
+                "[VITA EXIT] caller={} target={} type={} reason={}",
+                kern->crr_thread() ? kern->crr_thread()->name() : "<none>",
+                obj_name, static_cast<int>(the_exit_type), reason);
+#endif
+
             if (state == kernel::thread_state::stop) {
                 return false;
             }

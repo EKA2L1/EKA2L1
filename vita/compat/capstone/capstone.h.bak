@@ -1,0 +1,17 @@
+#pragma once
+#include <cstdint>
+#include <cstddef>
+typedef size_t csh;
+typedef int cs_err;
+typedef int cs_arch;
+typedef int cs_mode;
+typedef int cs_opt_type;
+typedef int cs_opt_value;
+struct cs_insn {
+    unsigned int id;
+    uint64_t address;
+    uint16_t size;
+    uint8_t bytes[24];
+    char mnemonic[32];
+    char op_str[160];
+};

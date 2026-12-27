@@ -1,0 +1,39 @@
+#pragma once
+#include <regex>
+#include <string>
+#include <string_view>
+
+namespace re2 {
+struct StringPiece {
+    const char *data_ = nullptr;
+    size_t size_ = 0;
+    StringPiece() = default;
+    StringPiece(const char *d, size_t s) : data_(d), size_(s) {}
+    const char *data() const { return data_; }
+    size_t size() const { return size_; }
+    bool empty() const { return size_ == 0; }
+};
+} // namespace re2
+
+class RE2 {
+public:
+    explicit RE2(const std::string &pattern) : rx_(pattern, std::regex::ECMAScript) {}
+    static bool FullMatch(std::string_view text, const RE2 &re) {
+        return std::regex_match(text.begin(), text.end(), re.rx_);
+    }
+    static bool FullMatch(std::string_view text, const std::string &pattern) {
+        return std::regex_match(text.begin(), text.end(), std::regex(pattern, std::regex::ECMAScript));
+    }
+    static bool PartialMatch(std::string_view text, const std::string &pattern, re2::StringPiece *out = nullptr) {
+        std::match_results<std::string_view::const_iterator> m;
+        if (!std::regex_search(text.begin(), text.end(), m, std::regex(pattern, std::regex::ECMAScript))) {
+            return false;
+        }
+        if (out) {
+            *out = re2::StringPiece(&(*m[0].first), static_cast<size_t>(m[0].length()));
+        }
+        return true;
+    }
+private:
+    std::regex rx_;
+};

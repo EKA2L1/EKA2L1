@@ -87,6 +87,9 @@ namespace eka2l1::service {
     }
 
     int server::destroy() {
+#if defined(__vita__)
+        LOG_TRACE(KERNEL, "[VITA IPC] Destroying server: {}, HLE: {}, sessions: {}", name(), is_hle(), sessions.size());
+#endif
         if (owner_thread)
             owner_thread->decrease_access_count();
 

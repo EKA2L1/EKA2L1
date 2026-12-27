@@ -1,3 +1,4 @@
+#include <cstdio>
 /*
  * Copyright (c) 2019 EKA2L1 Team
  * 
@@ -84,7 +85,11 @@ namespace eka2l1::epoc {
     }
 
     int font_atlas::get_atlas_width() const {
+#if defined(__vita__)
+        return 512;
+#else
         return common::align(ESTIMATE_MAX_CHAR_IN_ATLAS_WIDTH * size_, 1024);
+#endif
     }
 
     bool font_atlas::begin_packing(const int width) {
@@ -150,6 +155,17 @@ namespace eka2l1::epoc {
         drivers::graphics_command_builder upload_builder;
 
         if (!atlas_data_) {
+#if defined(__vita__)
+            if (FILE *f = fopen("ux0:data/eka2l1/core.log", "a")) {
+                fprintf(f,
+                    "[FONT] Atlas %dx%d font=%d bpp=%d bytes=%lu\n",
+                    width, width, size_,
+                    static_cast<int>(adapter_->get_atlas_bitmap_bits_per_pixel()),
+                    static_cast<unsigned long>(width * width *
+                        adapter_->get_atlas_bitmap_bits_per_pixel() / 8));
+                fclose(f);
+            }
+#endif
             atlas_data_ = std::make_unique<std::uint8_t[]>(width * width * adapter_->get_atlas_bitmap_bits_per_pixel() / 8);
 
             std::vector<int> initial_codes(initial_range_.second);

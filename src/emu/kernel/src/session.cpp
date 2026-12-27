@@ -190,6 +190,11 @@ namespace eka2l1 {
         }
 
         void session::detatch(const int error_code) {
+#if defined(__vita__)
+            if (svr && error_code == epoc::error_server_terminated) {
+                LOG_TRACE(KERNEL, "[VITA IPC] Server terminated: {}", svr->name());
+            }
+#endif
             if (!svr) {
                 return;
             }
