@@ -160,6 +160,9 @@ namespace eka2l1::epoc {
         void draw_text(service::ipc_context &context, ws_cmd &cmd);
         void draw_box_text_optimised1(service::ipc_context &context, ws_cmd &cmd);
         void draw_box_text_optimised2(service::ipc_context &context, ws_cmd &cmd);
+        void draw_text_in_context(service::ipc_context &context, ws_cmd &cmd);
+        void draw_box_text_in_context_optimised1(service::ipc_context &context, ws_cmd &cmd);
+        void draw_box_text_in_context_optimised2(service::ipc_context &context, ws_cmd &cmd);
         void plot(service::ipc_context &context, ws_cmd &cmd);
         void set_underline_style(service::ipc_context &context, ws_cmd &cmd);
         void set_strikethrough_style(service::ipc_context &context, ws_cmd &cmd);

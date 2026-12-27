@@ -210,6 +210,8 @@ namespace eka2l1 {
         ws_sd_op_XTest_screen_capture = 53,
         ws_sd_op_is_screen_mode_dynamic = 54,
         ws_sd_op_test_screen_capture_size = 55,
+        // Nokia Belle FP2: a value that gfxtransadapter.dll passes on with each effect, 0 when there is none.
+        ws_sd_op_effect_parameter = 56,
     };
 
     enum ws_dsa_op {

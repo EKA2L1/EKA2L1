@@ -194,6 +194,9 @@ namespace eka2l1::epoc {
 
         epoc::redraw_fifo redraws;
         epoc::event_fifo events;
+
+        // CWsGraphic messages are never produced, so a listener only ever completes on cancel.
+        epoc::notify_info graphic_message_listener;
         epoc::event_fifo priority_keys;
 
         std::mutex ws_client_lock;
@@ -254,6 +257,10 @@ namespace eka2l1::epoc {
 
         void add_redraw_listener(notify_info nof) {
             redraws.set_listener(nof);
+        }
+
+        void set_graphic_message_listener(notify_info nof) {
+            graphic_message_listener = nof;
         }
 
         void add_event_listener(notify_info nof) {

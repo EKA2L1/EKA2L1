@@ -412,6 +412,10 @@ namespace eka2l1::epoc {
             ctx.complete(epoc::error_none);
             break;
 
+        case ws_sd_op_effect_parameter:
+            ctx.complete(0);
+            break;
+
         case ws_sd_op_extension_supported:
             // No display-control, display-mapping, or debug-composition
             // extensions are currently exposed by the HLE window server.

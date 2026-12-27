@@ -137,6 +137,12 @@ namespace eka2l1 {
         std::int32_t length;
     };
 
+    // Only the characters in [start, end) are drawn, the rest is context for shaping.
+    struct ws_cmd_text_context {
+        std::int32_t start;
+        std::int32_t end;
+    };
+
     struct ws_cmd_draw_line {
         vec2 left_top_pos;
         vec2 right_bottom_pos;

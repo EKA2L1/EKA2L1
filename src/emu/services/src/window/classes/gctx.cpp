@@ -41,6 +41,7 @@
 #include <algorithm>
 #include <cmath>
 #include <cstring>
+#include <optional>
 #include <vector>
 
 namespace eka2l1::epoc {
@@ -1340,6 +1341,55 @@ namespace eka2l1::epoc {
             info->horiz, info->baseline_offset, info->left_mgr, true);
     }
 
+    // The context range follows the fields shared with the command that draws the whole string.
+    template <typename T>
+    static std::optional<std::u16string> get_text_in_context(const ws_cmd &cmd) {
+        const auto *info = reinterpret_cast<const T *>(cmd.data_ptr);
+        const auto *range = reinterpret_cast<const ws_cmd_text_context *>(info + 1);
+        const auto *text = reinterpret_cast<const char16_t *>(range + 1);
+
+        if ((range->start < 0) || (range->start >= range->end) || (range->end > info->length)) {
+            return std::nullopt;
+        }
+
+        return std::u16string(text + range->start, text + range->end);
+    }
+
+    void graphic_context::draw_text_in_context(service::ipc_context &context, ws_cmd &cmd) {
+        const auto *info = reinterpret_cast<const ws_cmd_draw_text *>(cmd.data_ptr);
+        const auto text = get_text_in_context<ws_cmd_draw_text>(cmd);
+        if (!text) {
+            context.complete(epoc::error_argument);
+            return;
+        }
+
+        do_command_draw_text(context, info->pos, info->pos, *text, epoc::text_alignment::left, 0, 0, false);
+    }
+
+    void graphic_context::draw_box_text_in_context_optimised1(service::ipc_context &context, ws_cmd &cmd) {
+        const auto *info = reinterpret_cast<const ws_cmd_draw_box_text_optimised1 *>(cmd.data_ptr);
+        const auto text = get_text_in_context<ws_cmd_draw_box_text_optimised1>(cmd);
+        if (!text) {
+            context.complete(epoc::error_argument);
+            return;
+        }
+
+        do_command_draw_text(context, info->left_top_pos, info->right_bottom_pos, *text,
+            epoc::text_alignment::left, info->baseline_offset, 0, true);
+    }
+
+    void graphic_context::draw_box_text_in_context_optimised2(service::ipc_context &context, ws_cmd &cmd) {
+        const auto *info = reinterpret_cast<const ws_cmd_draw_box_text_optimised2 *>(cmd.data_ptr);
+        const auto text = get_text_in_context<ws_cmd_draw_box_text_optimised2>(cmd);
+        if (!text) {
+            context.complete(epoc::error_argument);
+            return;
+        }
+
+        do_command_draw_text(context, info->left_top_pos, info->right_bottom_pos, *text,
+            info->horiz, info->baseline_offset, info->left_mgr, true);
+    }
+
     void graphic_context::set_clipping_rect(service::ipc_context &context, ws_cmd &cmd) {
         eka2l1::rect the_clip = *reinterpret_cast<eka2l1::rect *>(cmd.data_ptr);
         the_clip.transform_from_symbian_rectangle();
@@ -1575,6 +1625,9 @@ namespace eka2l1::epoc {
             { ws_gc_curr_draw_polygon, { &graphic_context::draw_polygon, true, false } },
             { ws_gc_curr_draw_ellipse, { &graphic_context::draw_ellipse, true, false } },
             { ws_gc_curr_draw_text, { &graphic_context::draw_text, true, false } },
+            { ws_gc_curr_draw_text_in_context, { &graphic_context::draw_text_in_context, true, false } },
+            { ws_gc_curr_draw_box_text_in_context_optimised1, { &graphic_context::draw_box_text_in_context_optimised1, true, false } },
+            { ws_gc_curr_draw_box_text_in_context_optimised2, { &graphic_context::draw_box_text_in_context_optimised2, true, false } },
             { ws_gc_curr_draw_box_text_optimised1, { &graphic_context::draw_box_text_optimised1, true, false } },
             { ws_gc_curr_draw_box_text_optimised2, { &graphic_context::draw_box_text_optimised2, true, false } },
             { ws_gc_curr_gdi_blt2, { &graphic_context::gdi_blt2, true, false } },
