@@ -26,7 +26,10 @@ namespace {
         std::promise<void> release;
 
         held_driver()
-            : graphics_driver(drivers::graphic_api::opengl) {}
+            : graphics_driver(drivers::graphic_api::opengl) {
+            // Not set by the queue itself, and a queue with room for nothing blocks every push
+            list_queue_.max_pending_count_ = 128;
+        }
 
         void run() override {
             while (!should_stop_) {
