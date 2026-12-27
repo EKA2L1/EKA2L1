@@ -809,6 +809,10 @@ namespace eka2l1::epoc::socket {
                     recv(ctx, true, true, true);
                     return;
 
+                case socket_reform_so_recv_from_no_len:
+                    recv(ctx, false, false, true);
+                    return;
+
                 case socket_reform_so_accept:
                     accept(ctx);
                     return;

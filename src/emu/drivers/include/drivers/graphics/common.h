@@ -125,6 +125,7 @@ namespace eka2l1::drivers {
         stencil8,
         depth_stencil,
         depth24_stencil8,
+        depth24,
         etc2_rgb8,
         pvrtc_4bppv1_rgb,
         pvrtc_2bppv1_rgb,

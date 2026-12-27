@@ -223,6 +223,11 @@ namespace eka2l1 {
         eka2l1::point last;
     };
 
+    struct ws_cmd_draw_round_rect {
+        eka2l1::rect area;
+        eka2l1::vec2 corner_size;
+    };
+
     struct ws_cmd_draw_polygon {
         std::int32_t num_points;
         std::int32_t fill_rule;

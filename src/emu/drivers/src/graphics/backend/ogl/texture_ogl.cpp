@@ -555,6 +555,7 @@ namespace eka2l1::drivers {
         static GLenum attachment_of(const texture_format format) {
             switch (format) {
             case texture_format::depth16:
+            case texture_format::depth24:
             case texture_format::depth_component:
                 return GL_DEPTH_ATTACHMENT;
 

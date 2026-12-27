@@ -372,6 +372,7 @@ namespace eka2l1::dispatch {
         GL_MIRRORED_REPEAT_EMU = 0x8370,
         GL_DEPTH_COMPONENT_EMU = 0x1902,
         GL_DEPTH_COMPONENT16_EMU = 0x81A5,
+        GL_DEPTH_COMPONENT24_OES = 0x81A6,
         GL_BYTE_EMU = 0x1400,
         GL_SHORT_EMU = 0x1402,
         GL_UNSIGNED_SHORT_EMU = 0x1403,

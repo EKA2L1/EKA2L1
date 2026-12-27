@@ -269,7 +269,7 @@ namespace eka2l1::epoc {
             return;
         }
 
-        category->assign(cr_process, common::ucs2_to_utf8(cr_process->get_exit_category()));
+        category->assign(cr_process, common::ucs2_to_utf8(pr_real->get_exit_category()));
     }
 
     BRIDGE_FUNC(void, process_rendezvous, std::int32_t complete_code) {
@@ -2589,6 +2589,17 @@ namespace eka2l1::epoc {
         }
 
         return static_cast<std::int32_t>(thr->get_exit_reason());
+    }
+
+    BRIDGE_FUNC(void, thread_exit_category, const kernel::handle h, epoc::des8 *category) {
+        kernel::thread *thr = kern->get<kernel::thread>(h);
+
+        if (!thr || !category) {
+            LOG_ERROR(KERNEL, "Invalid thread or descriptor passed to get a thread's exit category");
+            return;
+        }
+
+        category->assign(kern->crr_process(), common::ucs2_to_utf8(thr->get_exit_category()));
     }
 
     BRIDGE_FUNC(std::int32_t, thread_request_count, const kernel::handle h) {
@@ -6109,6 +6120,8 @@ namespace eka2l1::epoc {
         BRIDGE_REGISTER(0x2F, thread_set_flags),
         BRIDGE_REGISTER(0x30, thread_request_count),
         BRIDGE_REGISTER(0x31, thread_exit_type),
+        BRIDGE_REGISTER(0x32, thread_exit_reason),
+        BRIDGE_REGISTER(0x33, thread_exit_category),
         BRIDGE_REGISTER(0x34, timer_cancel),
         BRIDGE_REGISTER(0x35, timer_after),
         BRIDGE_REGISTER(0x36, timer_at_utc),
@@ -6318,6 +6331,8 @@ namespace eka2l1::epoc {
         BRIDGE_REGISTER(0x2F, thread_set_flags),
         BRIDGE_REGISTER(0x30, thread_request_count),
         BRIDGE_REGISTER(0x31, thread_exit_type),
+        BRIDGE_REGISTER(0x32, thread_exit_reason),
+        BRIDGE_REGISTER(0x33, thread_exit_category),
         BRIDGE_REGISTER(0x35, timer_cancel),
         BRIDGE_REGISTER(0x36, timer_after),
         BRIDGE_REGISTER(0x37, timer_at_utc),
@@ -6507,6 +6522,7 @@ namespace eka2l1::epoc {
         BRIDGE_REGISTER(0x30, thread_request_count),
         BRIDGE_REGISTER(0x31, thread_exit_type),
         BRIDGE_REGISTER(0x32, thread_exit_reason),
+        BRIDGE_REGISTER(0x33, thread_exit_category),
         BRIDGE_REGISTER(0x35, timer_cancel),
         BRIDGE_REGISTER(0x36, timer_after),
         BRIDGE_REGISTER(0x37, timer_at_utc),

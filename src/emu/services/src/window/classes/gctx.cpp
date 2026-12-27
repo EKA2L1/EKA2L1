@@ -870,6 +870,81 @@ namespace eka2l1::epoc {
         context.complete(epoc::error_none);
     }
 
+    void graphic_context::draw_round_rect(service::ipc_context &context, ws_cmd &cmd) {
+        if (cmd.header.cmd_len < sizeof(ws_cmd_draw_round_rect)) {
+            context.complete(epoc::error_argument);
+            return;
+        }
+
+        const ws_cmd_draw_round_rect *round_cmd = reinterpret_cast<const ws_cmd_draw_round_rect *>(cmd.data_ptr);
+
+        // CFbsBitGc::DrawRoundRect: corners of one pixel or less make a plain rectangle.
+        if ((round_cmd->corner_size.x < 2) || (round_cmd->corner_size.y < 2)) {
+            draw_rect(context, cmd);
+            return;
+        }
+
+        eka2l1::rect area = round_cmd->area;
+        area.transform_from_symbian_rectangle();
+
+        if (!area.valid()) {
+            context.complete(epoc::error_none);
+            return;
+        }
+
+        const auto make_outline = [&](const eka2l1::vec2 &start, const eka2l1::vec2 &extent, const int inset) {
+            constexpr float HALF_PI = 1.57079632679490f;
+
+            // The corner size holds the radii of the corners.
+            const float radius_x = std::min(static_cast<float>(round_cmd->corner_size.x - inset), extent.x / 2.0f);
+            const float radius_y = std::min(static_cast<float>(round_cmd->corner_size.y - inset), extent.y / 2.0f);
+            const int steps = std::clamp(static_cast<int>(radius_x + radius_y) / 2, 1, 32);
+
+            std::vector<eka2l1::point> points;
+            points.reserve(4 * (steps + 1) + 1);
+
+            // Clockwise from the start of the bottom right corner.
+            for (int corner = 0; corner < 4; corner++) {
+                const float center_x = start.x + (((corner == 0) || (corner == 3)) ? extent.x - radius_x : radius_x);
+                const float center_y = start.y + ((corner < 2) ? extent.y - radius_y : radius_y);
+
+                for (int i = 0; i <= steps; i++) {
+                    const float angle = HALF_PI * (corner + static_cast<float>(i) / steps);
+                    points.emplace_back(static_cast<int>(std::lround(center_x + radius_x * std::cos(angle))),
+                        static_cast<int>(std::lround(center_y + radius_y * std::sin(angle))));
+                }
+            }
+
+            points.push_back(points[0]);
+            return points;
+        };
+
+        const bool sized_pen = (pen_size.x > 0) && (pen_size.y > 0);
+        eka2l1::vec4 pen_color;
+        drivers::pen_style pen_style;
+        const bool has_outline = sized_pen && get_pen_color_and_style(pen_color, pen_style);
+
+        // The pen stays on the last row and column inside the rectangle.
+        const std::vector<eka2l1::point> outline = make_outline(area.top, area.size - eka2l1::vec2(1, 1), 0);
+
+        // CFbsBitGc::RoundRectFill leaves the outermost pixels to the pen, even when its style is null.
+        const int inset = (sized_pen && !has_outline) ? 1 : 0;
+        const eka2l1::vec2 fill_size = area.size - eka2l1::vec2(2 * inset, 2 * inset);
+
+        eka2l1::vec4 brush;
+        if ((fill_size.x > 0) && (fill_size.y > 0) && get_brush_color(brush)) {
+            const std::vector<eka2l1::point> shape = has_outline ? outline
+                                                                 : make_outline(area.top + eka2l1::vec2(inset, inset), fill_size, inset);
+            fill_polygon_impl(shape.data(), shape.size(), true, brush);
+        }
+
+        if (has_outline) {
+            stroke_polyline_impl(outline.data(), outline.size());
+        }
+
+        context.complete(epoc::error_none);
+    }
+
     void graphic_context::gdi_blt_masked(service::ipc_context &context, ws_cmd &cmd) {
         ws_cmd_gdi_blt_masked *blt_cmd = reinterpret_cast<ws_cmd_gdi_blt_masked *>(cmd.data_ptr);
         fbsbitmap *bmp = client->get_ws().get_raw_fbsbitmap(blt_cmd->source_handle);
@@ -1350,6 +1425,7 @@ namespace eka2l1::epoc {
             { ws_gc_u139_discard_font, { &graphic_context::discard_font, false, false } },
             { ws_gc_u139_draw_line, { &graphic_context::draw_line, true, false } },
             { ws_gc_u139_draw_rect, { &graphic_context::draw_rect, true, false } },
+            { ws_gc_u139_draw_round_rect, { &graphic_context::draw_round_rect, true, false } },
             { ws_gc_u139_clear, { &graphic_context::clear, true, false } },
             { ws_gc_u139_clear_rect, { &graphic_context::clear_rect, true, false } },
             { ws_gc_u139_draw_bitmap, { &graphic_context::draw_bitmap, true, false } },
@@ -1434,6 +1510,7 @@ namespace eka2l1::epoc {
             { ws_gc_u151m2_discard_font, { &graphic_context::discard_font, false, false } },
             { ws_gc_u151m2_draw_line, { &graphic_context::draw_line, true, false } },
             { ws_gc_u151m2_draw_rect, { &graphic_context::draw_rect, true, false } },
+            { ws_gc_u151m2_draw_round_rect, { &graphic_context::draw_round_rect, true, false } },
             { ws_gc_u151m2_clear, { &graphic_context::clear, true, false } },
             { ws_gc_u151m2_clear_rect, { &graphic_context::clear_rect, true, false } },
             { ws_gc_u151m2_draw_bitmap, { &graphic_context::draw_bitmap, true, false } },
@@ -1485,6 +1562,7 @@ namespace eka2l1::epoc {
             { ws_gc_curr_discard_font, { &graphic_context::discard_font, false, false } },
             { ws_gc_curr_draw_line, { &graphic_context::draw_line, true, false } },
             { ws_gc_curr_draw_rect, { &graphic_context::draw_rect, true, false } },
+            { ws_gc_curr_draw_round_rect, { &graphic_context::draw_round_rect, true, false } },
             { ws_gc_curr_clear, { &graphic_context::clear, true, false } },
             { ws_gc_curr_clear_rect, { &graphic_context::clear_rect, true, false } },
             { ws_gc_curr_draw_bitmap, { &graphic_context::draw_bitmap, true, false } },

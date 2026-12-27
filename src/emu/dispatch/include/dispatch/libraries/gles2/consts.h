@@ -21,6 +21,7 @@ namespace eka2l1::dispatch {
         "GL_EXT_texture_lod_bias "
         "GL_OES_framebuffer_object "
         "GL_OES_packed_depth_stencil "
+        "GL_OES_depth24 "
         "GL_OES_texture_npot "
         "GL_EXT_shader_texture_lod "
         "GL_IMG_texture_format_BGRA8888 ";

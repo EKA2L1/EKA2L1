@@ -693,6 +693,10 @@ APPLY_PENDING_ROUTES:
             format_driver = drivers::texture_format::depth16;
             break;
 
+        case GL_DEPTH_COMPONENT24_OES:
+            format_driver = drivers::texture_format::depth24;
+            break;
+
         case GL_STENCIL_INDEX8_EMU:
             format_driver = drivers::texture_format::stencil8;
             break;
@@ -718,7 +722,7 @@ APPLY_PENDING_ROUTES:
 
     std::uint32_t gles_renderbuffer_object::make_storage(drivers::graphics_driver *drv, const eka2l1::vec2 &size, const std::uint32_t format) {
         if ((format != GL_RGBA4_EMU) && (format != GL_RGB5_A1_EMU) && (format != GL_RGB565_EMU) && (format != GL_DEPTH_COMPONENT16_EMU)
-            && (format != GL_STENCIL_INDEX8_EMU) && (format != GL_DEPTH24_STENCIL8_OES)) {
+            && (format != GL_DEPTH_COMPONENT24_OES) && (format != GL_STENCIL_INDEX8_EMU) && (format != GL_DEPTH24_STENCIL8_OES)) {
             return GL_INVALID_ENUM;
         }
 
@@ -1021,7 +1025,8 @@ APPLY_PENDING_ROUTES:
 
                         available_sizes[available_size_count++] = reinterpret_cast<const gles_driver_texture*>(attached_depth_)->size();
                     } else {
-                        if (reinterpret_cast<const gles_renderbuffer_object*>(attached_depth_)->get_format() != GL_DEPTH_COMPONENT16_EMU) {
+                        const std::uint32_t depth_format = reinterpret_cast<const gles_renderbuffer_object*>(attached_depth_)->get_format();
+                        if ((depth_format != GL_DEPTH_COMPONENT16_EMU) && (depth_format != GL_DEPTH_COMPONENT24_OES)) {
                             return GL_FRAMEBUFFER_INCOMPLETE_ATTACHMENT_EMU;
                         }
 

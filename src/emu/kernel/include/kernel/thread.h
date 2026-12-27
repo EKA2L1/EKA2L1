@@ -306,6 +306,10 @@ namespace eka2l1 {
                 return exit_reason;
             }
 
+            const std::u16string &get_exit_category() const {
+                return exit_category;
+            }
+
             void set_exit_type(const entity_exit_type new_exit_type) {
                 exit_type = new_exit_type;
             }

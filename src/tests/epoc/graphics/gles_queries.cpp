@@ -491,3 +491,15 @@ TEST_CASE("GLES2 framebuffer reads honour the guest pack alignment", "[gles2][re
     gles_framebuffer_object::repack_rows(host.data(), padded.data(), { 3, 2 }, 2, 8);
     REQUIRE(padded == std::array<std::uint8_t, 14>{ 1, 2, 3, 4, 5, 6, 99, 99, 7, 8, 9, 10, 11, 12 });
 }
+
+TEST_CASE("GLES2 renderbuffers accept the storage of GL_OES_depth24", "[gles2][renderbuffer]") {
+    egl_context_es2 context;
+    context.renderbuffer_pool_.push(1);
+    gles_renderbuffer_object buffer(context);
+    REQUIRE(buffer.make_storage(nullptr, { 16, 16 }, GL_DEPTH_COMPONENT24_OES) == 0);
+    REQUIRE(buffer.get_format() == GL_DEPTH_COMPONENT24_OES);
+    auto commands = context.cmd_builder_.retrieve_command_list();
+    REQUIRE(commands.size_ == 1);
+    REQUIRE(static_cast<eka2l1::drivers::texture_format>(commands.base_[0].data_[1]) == eka2l1::drivers::texture_format::depth24);
+    delete[] commands.base_;
+}
