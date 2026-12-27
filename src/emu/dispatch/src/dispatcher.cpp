@@ -67,6 +67,9 @@ namespace eka2l1::dispatch {
             MAX_TRAMPOLINE_CHUNK_SIZE, MAX_TRAMPOLINE_CHUNK_SIZE, prot_read_write, kernel::chunk_type::normal,
             kernel::chunk_access::rom, kernel::chunk_attrib::none);
 
+        trampoline_chunk_->set_host_managed();
+        static_data_chunk_->set_host_managed();
+
         winserv_ = reinterpret_cast<eka2l1::window_server *>(kern->get_by_name<service::server>(
             eka2l1::get_winserv_name_by_epocver(kern->get_epoc_version())));
 

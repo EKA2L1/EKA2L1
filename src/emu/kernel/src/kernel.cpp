@@ -596,6 +596,7 @@ namespace eka2l1 {
         static_data_chunk_ = create<kernel::chunk>(mem_, nullptr, "Global static kernel data", 0, STATIC_DATA_CHUNK_SIZE,
             STATIC_DATA_CHUNK_SIZE, prot_read_write, kernel::chunk_type::normal, kernel::chunk_access::rom,
             kernel::chunk_attrib::none, 0x00);
+        static_data_chunk_->set_host_managed();
         static_data_chunk_cursor_ = 0;
     }
 

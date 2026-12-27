@@ -84,6 +84,7 @@ namespace eka2l1 {
             memory_system *mem;
 
             bool is_heap;
+            bool host_managed_ = false;
 
             chunk_type type;
             chunk_access pos_access;
@@ -155,6 +156,15 @@ namespace eka2l1 {
 
             bool is_chunk_heap() const {
                 return is_heap;
+            }
+
+            // The host fills the chunk and keeps track of what is in it, so a snapshot must leave it alone.
+            bool is_host_managed() const {
+                return host_managed_;
+            }
+
+            void set_host_managed() {
+                host_managed_ = true;
             }
 
             /*! \brief Whether the memory model backing of this chunk exists.

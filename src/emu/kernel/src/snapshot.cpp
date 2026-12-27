@@ -192,9 +192,10 @@ namespace eka2l1 {
         using image_type = kernel::snapshot::chunk_image;
 
         for (auto &obj : chunks_) {
-            mem::mem_model_chunk *model = reinterpret_cast<kernel::chunk *>(obj.get())->get_mem_model();
+            kernel::chunk *source = reinterpret_cast<kernel::chunk *>(obj.get());
+            mem::mem_model_chunk *model = source->get_mem_model();
 
-            if (!model || model->is_external() || (obj.get() == static_data_chunk_)) {
+            if (!model || model->is_external() || source->is_host_managed()) {
                 continue;
             }
 

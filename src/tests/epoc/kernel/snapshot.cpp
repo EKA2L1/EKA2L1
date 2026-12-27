@@ -43,6 +43,9 @@ TEST_CASE("a snapshot brings back memory, objects and the clock", "[snapshot]") 
         kernel::chunk_type::normal, kernel::chunk_access::local, kernel::chunk_attrib::none);
     auto *sema = kernel->create<kernel::semaphore>(process, "kept", 3, kernel::access_type::local_access);
     const auto sema_id = sema->unique_id();
+    auto *trampolines = kernel->create<kernel::chunk>(memory.get(), nullptr, "trampolines", 0, 0x1000, 0x1000, prot_read_write_exec,
+        kernel::chunk_type::normal, kernel::chunk_access::rom, kernel::chunk_attrib::none);
+    trampolines->set_host_managed();
 
     thread->resume();
     kernel->get_thread_scheduler()->reschedule();
@@ -77,6 +80,14 @@ TEST_CASE("a snapshot brings back memory, objects and the clock", "[snapshot]") 
         REQUIRE(kernel->restore_snapshot(*snap) == kernel::snapshot_error::none);
         REQUIRE(chunk->committed() == 0x2000);
         REQUIRE(data[0x10] == 0x5A);
+    }
+
+    SECTION("what the host put in its own chunk after the save stays") {
+        std::uint8_t *code = reinterpret_cast<std::uint8_t *>(trampolines->host_base());
+        code[0x20] = 0x5A;
+
+        REQUIRE(kernel->restore_snapshot(*snap) == kernel::snapshot_error::none);
+        REQUIRE(code[0x20] == 0x5A);
     }
 
     SECTION("objects destroyed and created after the save") {
