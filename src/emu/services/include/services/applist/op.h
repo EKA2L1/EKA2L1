@@ -244,6 +244,7 @@ namespace eka2l1 {
         applist_request_rollback_panicing_failing_non_native_apps_update, // = 89
         applist_request_update_applist,
         applist_request_update_app_infos,
+        applist_request_is_app_launch_blocked, // Nokia Belle FP2 addition
         applist_request_app_info_provide_by_reg_file = 99, // = 99
         //WriteDeviceData Capability requirement
         // ER5

@@ -1699,6 +1699,15 @@ namespace eka2l1 {
                 ctx->complete(epoc::error_none);
                 break;
 
+            // Args are (uid, executable name or entry, TPckgBuf<TBool> blocked); a non-zero
+            // reply makes the client refuse the launch with KErrPermissionDenied.
+            case applist_request_is_app_launch_blocked: {
+                const std::int32_t blocked = 0;
+                ctx->write_data_to_descriptor_argument<std::int32_t>(2, blocked);
+                ctx->complete(epoc::error_none);
+                break;
+            }
+
             default:
                 LOG_ERROR(SERVICE_APPLIST, "Unimplemented applist opcode 0x{:X}", ctx->msg->function);
                 ctx->complete(epoc::error_not_supported);
