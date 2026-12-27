@@ -18,6 +18,8 @@
  */
 
 #include <common/path_types.h>
+#include <algorithm>
+#include <iterator>
 #include <config/config.h>
 #include <dispatch/dispatcher.h>
 #include <dispatch/libraries/register.h>
@@ -546,6 +548,38 @@ namespace eka2l1::dispatch {
         }
 
         return 0;
+    }
+}
+
+namespace eka2l1::dispatch {
+    address dispatcher::window_attach_stub(const std::uint32_t done_function) {
+        if (window_attach_stub_) {
+            return window_attach_stub_;
+        }
+
+        static constexpr std::uint32_t STUB_CODE[] = {
+            0xE59D0000, // LDR R0, [SP]
+            0xE28D1010, // ADD R1, SP, #16
+            0xE3A02001, // MOV R2, #1
+            0xE59DC004, // LDR R12, [SP, #4]
+            0xE12FFF3C, // BLX R12
+            0xEFC10001, // SVC: dispatch the word after the next instruction
+            0xE12FFF1E  // BX LR
+        };
+
+        if (trampoline_allocated_ + sizeof(STUB_CODE) + 4 > MAX_TRAMPOLINE_CHUNK_SIZE) {
+            return 0;
+        }
+
+        std::uint32_t *start_base = reinterpret_cast<std::uint32_t *>(reinterpret_cast<std::uint8_t *>(
+            trampoline_chunk_->host_base()) + trampoline_allocated_);
+        std::copy(std::begin(STUB_CODE), std::end(STUB_CODE), start_base);
+        start_base[std::size(STUB_CODE)] = done_function;
+
+        window_attach_stub_ = trampoline_chunk_->base(nullptr).ptr_address() + trampoline_allocated_;
+        trampoline_allocated_ += sizeof(STUB_CODE) + 4;
+
+        return window_attach_stub_;
     }
 }
 

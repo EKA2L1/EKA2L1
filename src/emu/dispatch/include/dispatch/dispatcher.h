@@ -456,6 +456,7 @@ namespace eka2l1::dispatch {
 
         std::map<std::uint32_t, address> static_string_addrs_;
         std::map<std::string, address> symbol_lookup_;
+        address window_attach_stub_ = 0;
 
         bool graphics_string_added_;
 
@@ -567,5 +568,9 @@ namespace eka2l1::dispatch {
         address add_static_string(const std::uint32_t key, const std::string &value);
         address retrieve_static_string(const std::uint32_t key);
         address lookup_dispatcher_function_by_symbol(const char *symbol);
+
+        // Guest code that calls REglWindowBase::SetBackgroundSurface with the frame
+        // eglCreateWindowSurface pushed, then returns through the given dispatch function.
+        address window_attach_stub(const std::uint32_t done_function);
     };
 }

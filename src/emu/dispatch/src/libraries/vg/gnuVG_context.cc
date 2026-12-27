@@ -18,6 +18,7 @@
  */
 
 #include <algorithm>
+#include <cmath>
 #include <cstring>
 #include <limits>
 #include <set>
@@ -35,8 +36,9 @@
 #include <dispatch/dispatcher.h>
 
 namespace gnuVG {
-	Context::Context()
-		: user_matrix(GNUVG_MATRIX_PATH_USER_TO_SURFACE)
+	Context::Context(std::shared_ptr<ObjectNamespace> share_namespace)
+		: shared_objects(share_namespace ? share_namespace : std::make_shared<ObjectNamespace>())
+		, user_matrix(GNUVG_MATRIX_PATH_USER_TO_SURFACE)
 		, conversion_matrix(GNUVG_MATRIX_PATH_USER_TO_SURFACE)
 		, stroke_width(1.0f)
 		, stroke_dash_phase_reset(false)
@@ -44,8 +46,11 @@ namespace gnuVG {
 		, cap_style(VG_CAP_BUTT)
 		, join_style(VG_JOIN_MITER)
 		, current_framebuffer(&screen_buffer)
-		, idalloc(1)
 	{
+		// Drawing blends into the surface, which leaves its colours multiplied by their coverage.
+		screen_buffer.format = VG_sRGBA_8888_PRE;
+
+		shared_objects->contexts.push_back(this);
 		default_fill_paint = create<Paint>();
 		default_stroke_paint = create<Paint>();
 		fill_paint = default_fill_paint;
@@ -74,6 +79,12 @@ namespace gnuVG {
 		GraphicState temp;
 		temp.driver = driver;
 
+		// The state set up by the last flush left with the previous batch, and other contexts have drawn since.
+		init_context_state();
+
+		// The scissors are in the stencil buffer of the surface.
+		pending_changes |= SCISSOR_RECTS_CHANGED;
+
 		resize(temp, draw_surface_->dimension_.x, draw_surface_->dimension_.y);
 	}
 
@@ -98,8 +109,19 @@ namespace gnuVG {
 		temp_state.driver = driver;
 		temp_state.shaderman = nullptr;
 
-		for (auto obj: objects) {
-			obj.second->free_resources(temp_state);
+		auto &share_contexts = shared_objects->contexts;
+		share_contexts.erase(std::remove(share_contexts.begin(), share_contexts.end(), this), share_contexts.end());
+
+		if (share_contexts.empty()) {
+			for (auto obj: shared_objects->objects) {
+				obj.second->free_resources(temp_state);
+			}
+		} else {
+			for (auto obj: shared_objects->objects) {
+				if (obj.second->context == this) {
+					obj.second->context = share_contexts.front();
+				}
+			}
 		}
 
 		for (auto obj: cleanup_lists) {
@@ -204,6 +226,8 @@ namespace gnuVG {
 
 		cmd_builder_.set_feature(eka2l1::drivers::graphics_feature::depth_test, false);
 		cmd_builder_.set_feature(eka2l1::drivers::graphics_feature::clipping, false);
+		cmd_builder_.set_feature(eka2l1::drivers::graphics_feature::cull, false);
+		cmd_builder_.set_color_mask(0b1111);
 
 		if (scissors_are_active && (nr_active_scissors > 0)) {
 			cmd_builder_.set_feature(eka2l1::drivers::graphics_feature::stencil_test, true);
@@ -240,8 +264,8 @@ namespace gnuVG {
 	}
 
 	bool Context::is_registered(Object *object) {
-		auto o = objects.find(object->get_handle());
-		return (o != objects.end()) && (o->second.get() == object);
+		auto o = shared_objects->objects.find(object->get_handle());
+		return (o != shared_objects->objects.end()) && (o->second.get() == object);
 	}
 
 	void Context::release_framebuffer_links(FrameBuffer &framebuffer) {
@@ -259,7 +283,8 @@ namespace gnuVG {
 
 	void Context::snapshot_framebuffer(eka2l1::kernel::state_archive &ar, FrameBuffer &framebuffer) {
 		bool has_color = (framebuffer.color_buffer != 0);
-		ar(framebuffer.width, framebuffer.height, framebuffer.scale_factor, framebuffer.format, has_color);
+		bool color_is_bitmap = framebuffer.color_buffer_is_bitmap;
+		ar(framebuffer.width, framebuffer.height, framebuffer.scale_factor, framebuffer.format, has_color, color_is_bitmap);
 
 		if (!ar.loading()) {
 			return;
@@ -268,19 +293,24 @@ namespace gnuVG {
 		// The color texture may get another size or backing object, so it is linked again on the next use
 		release_framebuffer_links(framebuffer);
 
-		if (!has_color && framebuffer.color_buffer) {
-			texture_pool.push(framebuffer.color_buffer);
+		if (framebuffer.color_buffer && (!has_color || (color_is_bitmap != framebuffer.color_buffer_is_bitmap))) {
+			if (framebuffer.color_buffer_is_bitmap) {
+				cmd_builder_.destroy_bitmap(framebuffer.color_buffer);
+			} else {
+				texture_pool.push(framebuffer.color_buffer);
+			}
 			framebuffer.color_buffer = 0;
 		}
+		framebuffer.color_buffer_is_bitmap = color_is_bitmap;
 	}
 
 	void Context::snapshot_state(eka2l1::kernel::state_archive &ar) {
 		egl_context::snapshot_state(ar);
 
 		// The archive shares ownership, so what it knows of is never freed while the snapshot is around
-		auto saved_objects = objects;
+		auto saved_objects = shared_objects->objects;
 		auto saved_cleanups = cleanup_lists;
-		ar(saved_objects, saved_cleanups, idalloc);
+		ar(saved_objects, saved_cleanups, shared_objects->idalloc);
 
 		if (ar.loading()) {
 			std::set<Object *> saved;
@@ -293,18 +323,18 @@ namespace gnuVG {
 			// Whatever was created since is freed once nothing refers to it
 			std::vector<std::shared_ptr<Object>> cleanups = saved_cleanups;
 
-			for (auto &obj: objects)
+			for (auto &obj: shared_objects->objects)
 				if (!saved.count(obj.second.get()))
 					cleanups.push_back(obj.second);
 			for (auto &obj: cleanup_lists)
 				if (!saved.count(obj.get()))
 					cleanups.push_back(obj);
 
-			objects = std::move(saved_objects);
+			shared_objects->objects = std::move(saved_objects);
 			cleanup_lists = std::move(cleanups);
 		}
 
-		for (auto &obj: objects)
+		for (auto &obj: shared_objects->objects)
 			obj.second->snapshot_state(ar);
 		for (std::size_t i = 0; i < saved_cleanups.size(); i++)
 			cleanup_lists[i]->snapshot_state(ar);
@@ -326,8 +356,8 @@ namespace gnuVG {
 		}
 	}
 
-	std::vector<eka2l1::drivers::handle *> Context::snapshot_textures() {
-		std::vector<eka2l1::drivers::handle *> textures{ &mask.color_buffer, &temporary_a.color_buffer, &temporary_b.color_buffer };
+	std::vector<eka2l1::dispatch::egl_texture_slot> Context::snapshot_textures() {
+		std::vector<eka2l1::dispatch::egl_texture_slot> textures{ { &mask.color_buffer }, { &temporary_a.color_buffer }, { &temporary_b.color_buffer } };
 		std::set<eka2l1::drivers::handle *> visited;
 
 		auto visit = [&](Object &object) {
@@ -335,10 +365,11 @@ namespace gnuVG {
 			eka2l1::drivers::handle *texture = object.snapshot_texture();
 
 			if (texture && visited.insert(texture).second)
-				textures.push_back(texture);
+				textures.push_back({ texture, object.snapshot_texture_is_bitmap() ? eka2l1::drivers::object_copy::kind_bitmap
+					: eka2l1::drivers::object_copy::kind_texture });
 		};
 
-		for (auto &obj: objects)
+		for (auto &obj: shared_objects->objects)
 			visit(*obj.second);
 		for (auto &obj: cleanup_lists)
 			visit(*obj);
@@ -771,6 +802,38 @@ namespace gnuVG {
 		}
 	}
 
+	template <typename T>
+	static bool is_valid_scissor_vector(VGint count, const T *values) {
+		return (count >= 0) && ((count % 4) == 0) && (values || (count == 0));
+	}
+
+	void Context::set_scissor_rects(const std::vector<VGfloat> &values) {
+		const std::size_t rect_count = std::min<std::size_t>(values.size() / 4, GNUVG_MAX_SCISSORS);
+		std::int32_t l = 0;
+
+		for (std::size_t k = 0; k < rect_count; k++) {
+			const float x = values[k * 4 + 0];
+			const float y = values[k * 4 + 1];
+			const float w = values[k * 4 + 2];
+			const float h = values[k * 4 + 3];
+
+			if ((w <= 0.0f) || (h <= 0.0f)) {
+				continue;
+			}
+
+			const float vertices[] = { x, y, x + w, y, x + w, y + h, x, y + h };
+			const std::uint32_t first = l * 4;
+			const std::uint32_t triangles[] = { first, first + 1, first + 2, first + 2, first + 3, first };
+
+			std::copy(std::begin(vertices), std::end(vertices), scissor_vertices + l * 8);
+			std::copy(std::begin(triangles), std::end(triangles), scissor_triangles + l * 6);
+			l++;
+		}
+
+		nr_active_scissors = l;
+		pending_changes |= SCISSOR_RECTS_CHANGED;
+	}
+
 	void Context::vgSetfv(VGint paramType, VGint count, const VGfloat *values) {
 		switch(paramType) {
 		case VG_STROKE_DASH_PATTERN:
@@ -810,6 +873,19 @@ namespace gnuVG {
 				}
 			else
 				set_error(VG_ILLEGAL_ARGUMENT_ERROR);
+			break;
+		case VG_SCISSOR_RECTS:
+		{
+			if (!is_valid_scissor_vector(count, values)) {
+				set_error(VG_ILLEGAL_ARGUMENT_ERROR);
+				break;
+			}
+			// Integer parameters set through the float entry points are floored.
+			std::vector<VGfloat> rects(values, values + count);
+			std::transform(rects.begin(), rects.end(), rects.begin(), [](VGfloat v) { return std::floor(v); });
+			set_scissor_rects(rects);
+			break;
+		}
 		default:
 			set_error(VG_ILLEGAL_ARGUMENT_ERROR);
 		}
@@ -819,46 +895,12 @@ namespace gnuVG {
 		switch(paramType) {
 			/* Scissoring rectangles */
 		case VG_SCISSOR_RECTS:
-		{
-			count = count > (GNUVG_MAX_SCISSORS * 4) ? (GNUVG_MAX_SCISSORS * 4) : count;
-
-
-            std::int32_t l = 0, max_k = count / 4;
-			for(int k = 0; k < max_k; k++) {
-				int soffset = k * 4;
-
-				float x = (float)(values[soffset + 0]);
-				float y = (float)(values[soffset + 1]);
-				float w = (float)(values[soffset + 2]);
-				float h = (float)(values[soffset + 3]);
-
-				// we ignore zero size rectangles
-				if(w != 0.0f && h != 0.0f) {
-					int vcoffset = (l * 4) << 1;
-					int toffset = l * 3 * 2;
-					l++;
-
-					scissor_vertices[vcoffset + 0] = x;
-					scissor_vertices[vcoffset + 1] = y;
-					scissor_vertices[vcoffset + 2] = x + w;
-					scissor_vertices[vcoffset + 3] = y;
-					scissor_vertices[vcoffset + 4] = x + w;
-					scissor_vertices[vcoffset + 5] = y + h;
-					scissor_vertices[vcoffset + 6] = x;
-					scissor_vertices[vcoffset + 7] = y + h;
-
-					scissor_triangles[toffset + 0] = soffset + 0;
-					scissor_triangles[toffset + 1] = soffset + 1;
-					scissor_triangles[toffset + 2] = soffset + 2;
-					scissor_triangles[toffset + 3] = soffset + 2;
-					scissor_triangles[toffset + 4] = soffset + 3;
-					scissor_triangles[toffset + 5] = soffset + 0;
-				}
+			if (!is_valid_scissor_vector(count, values)) {
+				set_error(VG_ILLEGAL_ARGUMENT_ERROR);
+				break;
 			}
-			nr_active_scissors = l;
-			pending_changes |= SCISSOR_RECTS_CHANGED;
-		}
-		break;
+			set_scissor_rects(std::vector<VGfloat>(values, values + count));
+			break;
 
 		default:
 			set_error(VG_ILLEGAL_ARGUMENT_ERROR);
@@ -2152,7 +2194,9 @@ namespace gnuVG {
 			framebuffer_pool.push(framebuffer->framebuffer);
 		}
 
-		if (framebuffer->color_buffer) {
+		if (framebuffer->color_buffer_is_bitmap) {
+			cmd_builder_.destroy_bitmap(framebuffer->color_buffer);
+		} else if (framebuffer->color_buffer && !framebuffer->external_color_buffer) {
 			texture_pool.push(framebuffer->color_buffer);
 		}
 
@@ -2385,11 +2429,6 @@ namespace gnuVG {
 						      VGint _width, VGint _height,
 						      const FrameBufferSubsetInfo *dst_subset,
 						      const FrameBufferSubsetInfo *src_subset) {
-		if (src == &screen_buffer) {
-			GNUVG_ERROR("Copying from the drawing surface is not supported!\n");
-			return;
-		}
-
 		if (!clip_blit_region(dst, dst_subset, src, src_subset, dx, dy, sx, sy, _width, _height)) {
 			return;
 		}
@@ -2611,7 +2650,22 @@ namespace gnuVG {
 		}
 
 		if ((src == &screen_buffer) || (src->scale_factor > 0.0f)) {
-			GNUVG_ERROR("Reading back from the drawing surface is not supported!\n");
+			const std::ptrdiff_t surface_pixel_size = static_cast<std::ptrdiff_t>(calculate_image_data_stride(fmt, 1));
+			std::ptrdiff_t surface_offset = 0;
+			if (!clip_image_transfer(src, subset_info, stride, surface_pixel_size, x, y, width, height, surface_offset)) {
+				return;
+			}
+
+			// The surface texture is not addressable in VG pixels, so read a copy that is.
+			FrameBuffer staging;
+			if (!create_framebuffer(state, &staging, src->format, width, height, VG_IMAGE_QUALITY_NONANTIALIASED, true)) {
+				return;
+			}
+
+			copy_framebuffer_to_framebuffer(state, &staging, src, 0, 0, x, y, width, height);
+			copy_framebuffer_to_memory(state, &staging, nullptr, reinterpret_cast<std::uint8_t*>(memory) + surface_offset,
+				stride, fmt, 0, 0, width, height);
+			delete_framebuffer(state, &staging);
 			return;
 		}
 
@@ -2785,6 +2839,7 @@ namespace gnuVG {
 	}
 
 	void Context::dereference(const GraphicState &state, VGHandle handle) {
+		auto &objects = shared_objects->objects;
 		auto o = objects.find(handle);
 		if(o != objects.end()) {
 			if (o->second.use_count() == 1) {
@@ -2795,7 +2850,7 @@ namespace gnuVG {
 				cleanup_lists.push_back(o->second);
 			}
 			objects.erase(o);
-			idalloc.free_id(handle);
+			shared_objects->idalloc.free_id(handle);
 		} else {
 			set_error(VG_BAD_HANDLE_ERROR);
 		}
@@ -2804,10 +2859,13 @@ namespace gnuVG {
 	std::shared_ptr<Object> Context::get_by_handle(VGHandle handle) {
 		std::shared_ptr<Object> retval;
 
+		auto &objects = shared_objects->objects;
 		auto o = objects.find(handle);
-		if(o != objects.end())
+		if(o != objects.end()) {
 			retval = (*o).second;
-		else
+			// Shared objects render through whichever context is using them.
+			retval->context = this;
+		} else
 			set_error(VG_BAD_HANDLE_ERROR);
 
 		return retval;
@@ -2835,6 +2893,23 @@ namespace eka2l1::dispatch {
 			return VG_NO_CONTEXT_ERROR;
 		}
 		return ctx->get_error();
+	}
+
+	BRIDGE_FUNC_LIBRARY(VGHandle, vg_create_egl_image_target_khr_emu, address image) {
+		gnuVG::Context *ctx = get_active_context(sys);
+		if (!ctx) {
+			return VG_INVALID_HANDLE;
+		}
+
+		std::shared_ptr<egl_image> source = sys->get_dispatcher()->get_egl_controller().get_image(image);
+		if (!source || !source->bitmap_) {
+			ctx->set_error(VG_ILLEGAL_ARGUMENT_ERROR);
+			return VG_INVALID_HANDLE;
+		}
+
+		auto target = ctx->create<gnuVG::Image>(source->bitmap_, VG_sARGB_8888_PRE, source->size_.x, source->size_.y,
+			std::static_pointer_cast<void>(source));
+		return target->get_handle();
 	}
 
 	BRIDGE_FUNC_LIBRARY(void, vg_finish_emu) {

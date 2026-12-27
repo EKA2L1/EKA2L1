@@ -7,6 +7,7 @@ namespace eka2l1::dispatch {
     BRIDGE_FUNC_LIBRARY(void, vg_flush_emu);
     BRIDGE_FUNC_LIBRARY(void, vg_gaussian_blur_emu, VGImage dst, VGImage src, VGfloat stdDeviationX, VGfloat stdDeviationY, VGTilingMode tilingMode);
 	BRIDGE_FUNC_LIBRARY(VGint, vg_get_error_emu);
+	BRIDGE_FUNC_LIBRARY(VGHandle, vg_create_egl_image_target_khr_emu, address image);
 	BRIDGE_FUNC_LIBRARY(void, vg_finish_emu);
 	BRIDGE_FUNC_LIBRARY(VGint, vg_hardware_query_emu, VGHardwareQueryType key, VGint setting);
 	BRIDGE_FUNC_LIBRARY(void, vg_setf_emu, VGParamType type, VGfloat value);

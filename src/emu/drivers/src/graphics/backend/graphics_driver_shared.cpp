@@ -284,6 +284,15 @@ namespace eka2l1::drivers {
         return graphic_objects[num - 1].get();
     }
 
+    drawable *shared_graphics_driver::get_attachment(const drivers::handle h) {
+        if (h & HANDLE_BITMAP) {
+            bitmap *bmp = get_bitmap(h);
+            return bmp ? bmp->tex.get() : nullptr;
+        }
+
+        return reinterpret_cast<drawable *>(get_graphics_object(h));
+    }
+
     void shared_graphics_driver::update_bitmap(drivers::handle h, const std::size_t size, const eka2l1::vec2 &offset,
         const eka2l1::vec2 &dim, const void *data, const std::size_t pixels_per_line) {
         // Get our bitmap
@@ -865,7 +874,7 @@ namespace eka2l1::drivers {
         drawable *temp = nullptr;
 
         for (std::uint32_t i = 0; i < color_buffer_count; i++) {
-            temp = reinterpret_cast<drawable*>(get_graphics_object(color_buffers[i]));
+            temp = get_attachment(color_buffers[i]);
             if (!temp) {
                 return;
             }
@@ -1143,7 +1152,7 @@ namespace eka2l1::drivers {
         drivers::drawable *obj = nullptr;
 
         if (color_buffer != 0) {
-            obj = reinterpret_cast<drivers::drawable*>(get_graphics_object(color_buffer));
+            obj = get_attachment(color_buffer);
             if (!obj) {
                 return;
             }

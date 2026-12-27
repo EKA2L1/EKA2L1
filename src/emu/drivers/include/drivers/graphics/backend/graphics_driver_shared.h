@@ -78,6 +78,9 @@ namespace eka2l1::drivers {
         bool delete_graphics_object(const drivers::handle handle);
         graphics_object *get_graphics_object(const drivers::handle num);
 
+        // Resolves a framebuffer attachment; a bitmap handle stands for the bitmap's color texture.
+        drawable *get_attachment(const drivers::handle h);
+
         // Implementations
         void set_swapchain_size(command &cmd);
         void create_bitmap(command &cmd);

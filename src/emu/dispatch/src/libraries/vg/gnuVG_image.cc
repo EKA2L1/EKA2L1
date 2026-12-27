@@ -71,6 +71,52 @@ namespace gnuVG {
 		parent->child_list.push(&child_link);
     }
 
+	Image::Image(Context *ctx, eka2l1::drivers::handle color_buffer, VGImageFormat format, VGint width, VGint height,
+		std::shared_ptr<void> owner)
+		: Object(ctx)
+		, external_owner(std::move(owner)) {
+		framebuffer = new Context::FrameBuffer;
+		framebuffer->color_buffer = color_buffer;
+		framebuffer->external_color_buffer = true;
+		framebuffer->width = width;
+		framebuffer->height = height;
+		framebuffer->format = format;
+	}
+
+	eka2l1::drivers::handle Image::share_as_bitmap(const GraphicState &state, std::uint32_t depth_bits) {
+		// EGL rejects child images, parents and images already bound to a buffer.
+		if (!context || parent || !child_list.empty() || framebuffer->external_color_buffer
+			|| framebuffer->color_buffer_is_bitmap) {
+			return 0;
+		}
+
+		eka2l1::drivers::handle bitmap = eka2l1::drivers::create_bitmap(state.driver,
+			eka2l1::vec2(framebuffer->width, framebuffer->height), 32, depth_bits);
+		if (!bitmap) {
+			return 0;
+		}
+
+		Context::FrameBuffer shared;
+		shared.color_buffer = bitmap;
+		shared.color_buffer_is_bitmap = true;
+		shared.width = framebuffer->width;
+		shared.height = framebuffer->height;
+		shared.format = framebuffer->format;
+
+		context->copy_framebuffer_to_framebuffer(state, &shared, framebuffer, 0, 0, 0, 0,
+			framebuffer->width, framebuffer->height);
+
+		Context::FrameBuffer previous = *framebuffer;
+		framebuffer->framebuffer = shared.framebuffer;
+		framebuffer->color_buffer = shared.color_buffer;
+		framebuffer->stencil_buffer = shared.stencil_buffer;
+		framebuffer->scale_factor = -1.0f;
+		framebuffer->color_buffer_is_bitmap = true;
+
+		context->delete_framebuffer(state, &previous);
+		return bitmap;
+	}
+
 	void Image::free_resources(const GraphicState &state) {
 		framebuffer->ref_count--;
 		if (context && (framebuffer->ref_count == 0)) {
@@ -84,7 +130,8 @@ namespace gnuVG {
 	}
 
 	eka2l1::drivers::handle *Image::snapshot_texture() {
-		return &framebuffer->color_buffer;
+		// The pixels of an EGLImage never change, and its owner keeps them alive.
+		return framebuffer->external_color_buffer ? nullptr : &framebuffer->color_buffer;
 	}
 
 	Image::~Image() {
@@ -471,6 +518,17 @@ namespace eka2l1::dispatch {
 	}
 
 	BRIDGE_FUNC_LIBRARY(void, vg_copy_pixels_emu, VGint dx, VGint dy, VGint sx, VGint sy, VGint width, VGint height) {
-		GNUVG_ERROR("Unimplemented copy pixels!");
+		GraphicState state;
+		Context *context = gnuVG::get_active_context(sys, &state);
+
+		if (context) {
+			if ((width <= 0) || (height <= 0)) {
+				context->set_error(VG_ILLEGAL_ARGUMENT_ERROR);
+				return;
+			}
+
+			auto fbuf = context->get_internal_framebuffer(Context::GNUVG_CURRENT_FRAMEBUFFER);
+			context->copy_framebuffer_to_framebuffer(state, fbuf, fbuf, dx, dy, sx, sy, width, height);
+		}
 	}
 }

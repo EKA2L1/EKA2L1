@@ -22,6 +22,8 @@
 #include <dispatch/libraries/gles2/def.h>
 #include <dispatch/libraries/gles_shared/gles_shared.h>
 #include <dispatch/libraries/vg/gnuVG_context.hh>
+#include <dispatch/libraries/vg/gnuVG_emuutils.hh>
+#include <dispatch/libraries/vg/gnuVG_image.hh>
 #include <dispatch/dispatcher.h>
 #include <kernel/kernel.h>
 
@@ -250,7 +252,118 @@ namespace eka2l1::dispatch {
         return EGL_TRUE;
     }
 
-    BRIDGE_FUNC_LIBRARY(egl_surface_handle, egl_create_window_surface_emu, egl_display display, std::uint32_t choosen_config_value, utils::window_client_interface *win, std::int32_t *additional_attribs) {
+    namespace {
+        struct guest_surface_configuration {
+            std::uint32_t size;
+            epoc::surface_id id;
+            std::int32_t orientation;
+            eka2l1::rect extent;
+            eka2l1::rect viewport;
+            std::uint32_t flip;
+        };
+        static_assert(sizeof(guest_surface_configuration) == 60);
+
+        // Pushed below the caller's stack while the window learns its surface.
+        struct window_attach_frame {
+            address window;
+            address set_background_surface;
+            address return_address;
+            egl_surface_handle surface;
+            guest_surface_configuration configuration;
+            std::uint32_t padding;
+        };
+        static_assert(sizeof(window_attach_frame) % 8 == 0);
+
+        constexpr std::uint32_t EGL_WINDOW_ATTACH_DONE_FUNCTION = 0x146B;
+        constexpr std::uint32_t SET_BACKGROUND_SURFACE_VTABLE_INDEX = 5;
+    }
+
+    // EGL_NOK_window_type_eglwindowbase: the surface becomes the window's background surface and
+    // reaches the screen only through whoever observes the window.
+    static egl_surface_handle create_eglwindowbase_surface(system *sys, address window_addr, egl_config config) {
+        kernel_system *kern = sys->get_kernel_system();
+        kernel::process *pr = kern->crr_process();
+        dispatcher *dp = sys->get_dispatcher();
+        dispatch::egl_controller &controller = dp->get_egl_controller();
+
+        // REglStandAloneWindow (eglwindow.dll) keeps its state behind word 2; the size in pixels
+        // sits at +4 there. No other REglWindowBase type ships on the supported firmware.
+        const std::uint32_t *window = eka2l1::ptr<std::uint32_t>(window_addr).get(pr);
+        const std::uint32_t *data = window ? eka2l1::ptr<std::uint32_t>(window[2]).get(pr) : nullptr;
+        const std::uint32_t *vtable = window ? eka2l1::ptr<std::uint32_t>(window[0]).get(pr) : nullptr;
+        if (!data || !vtable) {
+            egl_push_error(sys, EGL_BAD_NATIVE_WINDOW_EMU);
+            return EGL_NO_SURFACE_EMU;
+        }
+
+        const eka2l1::vec2 size(static_cast<std::int32_t>(data[1]), static_cast<std::int32_t>(data[2]));
+        if ((size.x <= 0) || (size.y <= 0) || (size.x > 4096) || (size.y > 4096)) {
+            egl_push_error(sys, EGL_BAD_NATIVE_WINDOW_EMU);
+            return EGL_NO_SURFACE_EMU;
+        }
+
+        const address stub = dp->window_attach_stub(EGL_WINDOW_ATTACH_DONE_FUNCTION);
+        drivers::handle hh = stub ? drivers::create_bitmap(sys->get_graphics_driver(), size, config.buffer_size(), config.depth_bits()) : 0;
+        if (hh == 0) {
+            egl_push_error(sys, EGL_BAD_ALLOC_EMU);
+            return EGL_NO_SURFACE_EMU;
+        }
+
+        std::unique_ptr<egl_surface> result_surface = std::make_unique<egl_surface>(nullptr, nullptr, size, hh, config);
+        result_surface->standalone_window_ = window_addr;
+        result_surface->presented_ = std::make_shared<epoc::window_surface>();
+        const epoc::surface_id surface_id = dp->winserv_->surfaces().add(result_surface->presented_);
+
+        const egl_surface_handle result_handle = controller.add_managed_surface(result_surface);
+        if (result_handle == EGL_NO_SURFACE_EMU) {
+            egl_push_error(sys, EGL_BAD_ALLOC_EMU);
+            return EGL_NO_SURFACE_EMU;
+        }
+
+        arm::core *cpu = sys->get_cpu();
+        const address frame_addr = cpu->get_sp() - sizeof(window_attach_frame);
+        window_attach_frame *frame = eka2l1::ptr<window_attach_frame>(frame_addr).get(pr);
+        if (!frame) {
+            controller.destroy_managed_surface(result_handle);
+            egl_push_error(sys, EGL_BAD_ALLOC_EMU);
+            return EGL_NO_SURFACE_EMU;
+        }
+
+        frame->window = window_addr;
+        frame->set_background_surface = vtable[SET_BACKGROUND_SURFACE_VTABLE_INDEX];
+        frame->return_address = cpu->get_lr();
+        frame->surface = result_handle;
+        frame->configuration = {};
+        frame->configuration.size = sizeof(guest_surface_configuration);
+        frame->configuration.id = surface_id;
+        frame->configuration.extent = eka2l1::rect({ 0, 0 }, size);
+        frame->configuration.extent.transform_to_symbian_rectangle();
+        frame->configuration.viewport = frame->configuration.extent;
+
+        cpu->set_sp(frame_addr);
+        cpu->set_lr(stub);
+
+        return result_handle;
+    }
+
+    BRIDGE_FUNC_LIBRARY(egl_surface_handle, egl_window_attach_done_emu, std::int32_t attach_result) {
+        arm::core *cpu = sys->get_cpu();
+        const address frame_addr = cpu->get_sp();
+        window_attach_frame *frame = eka2l1::ptr<window_attach_frame>(frame_addr).get(sys->get_kernel_system()->crr_process());
+        if (!frame) {
+            return EGL_NO_SURFACE_EMU;
+        }
+
+        if (attach_result != epoc::error_none) {
+            LOG_WARN(HLE_DISPATCHER, "EGL window rejected its background surface (error {})", attach_result);
+        }
+
+        cpu->set_lr(frame->return_address);
+        cpu->set_sp(frame_addr + sizeof(window_attach_frame));
+        return frame->surface;
+    }
+
+    BRIDGE_FUNC_LIBRARY(egl_surface_handle, egl_create_window_surface_emu, egl_display display, std::uint32_t choosen_config_value, address win_addr, std::int32_t *additional_attribs) {
         drivers::graphics_driver *driver = sys->get_graphics_driver();
         kernel_system *kern = sys->get_kernel_system();
         dispatcher *dp = sys->get_dispatcher();
@@ -263,9 +376,14 @@ namespace eka2l1::dispatch {
             return EGL_NO_SURFACE_EMU;
         }
         
+        utils::window_client_interface *win = eka2l1::ptr<utils::window_client_interface>(win_addr).get(kern->crr_process());
         if (!win) {
             egl_push_error(sys, EGL_BAD_NATIVE_WINDOW_EMU);
             return EGL_NO_SURFACE_EMU;
+        }
+
+        if (reinterpret_cast<const std::uint32_t *>(win)[1] == 0xFFFFFFFF) {
+            return create_eglwindowbase_surface(sys, win_addr, choosen_config);
         }
 
         utils::window_session *ss = win->get_window_session(kern->crr_process());
@@ -400,6 +518,58 @@ namespace eka2l1::dispatch {
         return result_handle;
     }
     
+    BRIDGE_FUNC_LIBRARY(egl_surface_handle, egl_create_pbuffer_from_client_buffer_emu, egl_display display, std::uint32_t buffer_type,
+        std::uint32_t buffer, std::uint32_t choosen_config_value, std::int32_t *attribs) {
+        if (buffer_type != EGL_OPENVG_IMAGE_EMU) {
+            egl_push_error(sys, EGL_BAD_PARAMETER_EMU);
+            return EGL_NO_SURFACE_EMU;
+        }
+
+        dispatcher *dp = sys->get_dispatcher();
+        dispatch::egl_controller &controller = dp->get_egl_controller();
+
+        epoc::screen *backed_screen = dp->winserv_->get_screen(display - 1);
+        if (!backed_screen) {
+            egl_push_error(sys, EGL_BAD_DISPLAY_EMU);
+            return EGL_NO_SURFACE_EMU;
+        }
+
+        gnuVG::GraphicState state;
+        gnuVG::Context *vg_context = gnuVG::get_active_context(sys, &state);
+        if (!vg_context) {
+            egl_push_error(sys, EGL_BAD_ACCESS_EMU);
+            return EGL_NO_SURFACE_EMU;
+        }
+
+        std::shared_ptr<gnuVG::Image> image = vg_context->get<gnuVG::Image>(static_cast<VGHandle>(buffer));
+        if (!image) {
+            egl_push_error(sys, EGL_BAD_PARAMETER_EMU);
+            return EGL_NO_SURFACE_EMU;
+        }
+
+        egl_config choosen_config(choosen_config_value);
+        const drivers::handle bitmap = image->share_as_bitmap(state, choosen_config.depth_bits());
+        if (!bitmap) {
+            egl_push_error(sys, EGL_BAD_ACCESS_EMU);
+            return EGL_NO_SURFACE_EMU;
+        }
+
+        const gnuVG::Context::FrameBuffer *storage = image->get_framebuffer();
+        std::unique_ptr<egl_surface> result_surface = std::make_unique<egl_surface>(nullptr, backed_screen,
+            eka2l1::vec2(storage->width, storage->height), bitmap, choosen_config);
+
+        result_surface->current_scale_ = 1.0f;
+        result_surface->is_pbuffer_ = true;
+        result_surface->client_buffer_ = image;
+
+        const egl_surface_handle result_handle = controller.add_managed_surface(result_surface);
+        if (result_handle == EGL_NO_SURFACE_EMU) {
+            egl_push_error(sys, EGL_BAD_ALLOC_EMU);
+        }
+
+        return result_handle;
+    }
+
     BRIDGE_FUNC_LIBRARY(egl_surface_handle, egl_create_pixmap_surface_emu, egl_display display, std::uint32_t config, utils::fbs_bitmap *pixmap, std::int32_t *attribs) {
         auto *kern = sys->get_kernel_system();
         auto *dp = sys->get_dispatcher();
@@ -549,6 +719,7 @@ namespace eka2l1::dispatch {
         }
 
         std::shared_ptr<gles_object_namespace> shared_namespace;
+        std::shared_ptr<gnuVG::Context::ObjectNamespace> shared_vg_namespace;
         if (share_with) {
             const egl_context_type wanted_type = (version == egl_config::EGL_TARGET_CONTEXT_ES2) ? EGL_GLES2_CONTEXT
                 : ((version == egl_config::EGL_TARGET_CONTEXT_VG) ? EGL_VG_CONTEXT : EGL_GLES1_CONTEXT);
@@ -559,14 +730,18 @@ namespace eka2l1::dispatch {
                 return EGL_NO_CONTEXT_EMU;
             }
 
-            if ((share_with->context_type() != wanted_type) || (wanted_type == EGL_VG_CONTEXT)) {
+            if (share_with->context_type() != wanted_type) {
                 LOG_ERROR(HLE_DISPATCHER, "Sharing objects is only supported between OpenGL ES contexts of the same version");
                 egl_push_error(sys, EGL_BAD_MATCH_EMU);
 
                 return EGL_NO_CONTEXT_EMU;
             }
 
-            shared_namespace = static_cast<egl_context_es_shared *>(share_with)->namespace_;
+            if (wanted_type == EGL_VG_CONTEXT) {
+                shared_vg_namespace = static_cast<gnuVG::Context *>(share_with)->object_namespace();
+            } else {
+                shared_namespace = static_cast<egl_context_es_shared *>(share_with)->namespace_;
+            }
         }
 
         switch (version) {
@@ -579,7 +754,7 @@ namespace eka2l1::dispatch {
             break;
 
         case egl_config::EGL_TARGET_CONTEXT_VG:
-            context_inst = std::make_unique<gnuVG::Context>();
+            context_inst = std::make_unique<gnuVG::Context>(shared_vg_namespace);
             break;
 
         default:
@@ -605,6 +780,29 @@ namespace eka2l1::dispatch {
         dispatch::egl_controller &controller = dp->get_egl_controller();
         kernel_system *kern = sys->get_kernel_system();
 
+        // Destroyed handles are invalid at once, even while their deletion waits on a current binding.
+        egl_context *requested_context = controller.get_context(context);
+        if ((context != EGL_NO_CONTEXT_EMU) && (!requested_context || requested_context->dead_pending_)) {
+            egl_push_error(sys, EGL_BAD_CONTEXT_EMU);
+            return EGL_FALSE;
+        }
+
+        if ((context == EGL_NO_CONTEXT_EMU) && ((read_surface != EGL_NO_SURFACE_EMU) || (write_surface != EGL_NO_SURFACE_EMU))) {
+            egl_push_error(sys, EGL_BAD_MATCH_EMU);
+            return EGL_FALSE;
+        }
+
+        for (const egl_surface_handle handle: { read_surface, write_surface }) {
+            if (handle == EGL_NO_SURFACE_EMU) {
+                continue;
+            }
+            egl_surface *surface = controller.get_managed_surface(handle);
+            if (!surface || surface->dead_pending_) {
+                egl_push_error(sys, EGL_BAD_SURFACE_EMU);
+                return EGL_FALSE;
+            }
+        }
+
         auto *previous = controller.current_context(kern->crr_thread()->unique_id());
         if (previous && previous->draw_surface_ && previous->draw_surface_->pixmap_readback_
             && (previous != controller.get_context(context) || previous->draw_surface_handle_ != write_surface)) {
@@ -627,7 +825,7 @@ namespace eka2l1::dispatch {
                     context_real->read_surface_->bounded_context_ = nullptr;
 
                     if (context_real->read_surface_->dead_pending_) {
-                        context_real->cmd_builder_.destroy_bitmap(context_real->read_surface_->handle_);
+                        context_real->read_surface_->release_bitmap(context_real->cmd_builder_);
                         controller.remove_managed_surface_from_management(context_real->read_surface_);
                     }
                 }
@@ -637,7 +835,7 @@ namespace eka2l1::dispatch {
                 if (context_real->draw_surface_) {
                     context_real->draw_surface_->bounded_context_ = nullptr;
                     if ((context_real->read_surface_ != context_real->draw_surface_) && (context_real->draw_surface_->dead_pending_)) {
-                        context_real->cmd_builder_.destroy_bitmap(context_real->draw_surface_->handle_);
+                        context_real->draw_surface_->release_bitmap(context_real->cmd_builder_);
                         controller.remove_managed_surface_from_management(context_real->draw_surface_);
                     }
                 }
@@ -702,6 +900,12 @@ namespace eka2l1::dispatch {
         }
         if (ctx) {
             ctx->flush_to_driver(controller, drv, true);
+        }
+
+        if (surface->standalone_window_) {
+            if (ctx && surface->presented_->publish_bitmap(drv, surface->handle_, surface->dimension_)) {
+                controller.notify_endpoints(surface->presented_.get(), sys->get_kernel_system());
+            }
         }
 
         if (surface->backed_window_) {
@@ -953,7 +1157,9 @@ namespace eka2l1::dispatch {
         }
 
         if (crr->draw_surface_) {
-            return static_cast<egl_display>(crr->draw_surface_->backed_screen_->number + 1);
+            // Pbuffers and standalone windows have no screen; they belong to the default display.
+            const epoc::screen *scr = crr->draw_surface_->backed_screen_;
+            return static_cast<egl_display>((scr ? scr->number : dp->winserv_->get_current_focus_screen()->number) + 1);
         }
 
         return 0;
@@ -1081,11 +1287,253 @@ namespace eka2l1::dispatch {
             return 0;
         }
 
-        if ((strncmp(procname, "egl", 3) != 0) && (strncmp(procname, "gl", 2) != 0)) {
+        if ((strncmp(procname, "egl", 3) != 0) && (strncmp(procname, "gl", 2) != 0) && (strncmp(procname, "vg", 2) != 0)) {
             return 0;
         }
 
         return sys->get_dispatcher()->lookup_dispatcher_function_by_symbol(procname);
+    }
+
+    static dispatch::egl_endpoint *egl_lookup_endpoint(system *sys, const address handle) {
+        dispatch::egl_endpoint *endpoint = sys->get_dispatcher()->get_egl_controller().get_endpoint(handle);
+        if (!endpoint) {
+            egl_push_error(sys, EGL_BAD_ENDPOINT_NOK_EMU);
+        }
+        return endpoint;
+    }
+
+    // EGL_NOK_image_endpoint2: consumers see a TSurfaceId-addressed surface as a stream of EGLImages.
+    BRIDGE_FUNC_LIBRARY(address, egl_create_endpoint_nok_emu, egl_display display, std::uint32_t type, std::uint32_t source_type,
+        address source, std::int32_t *attrib_list) {
+        if ((type != EGL_ENDPOINT_TYPE_CONSUMER_NOK_EMU) || (source_type != EGL_TSURFACEID_NOK_EMU)) {
+            egl_push_error(sys, EGL_BAD_PARAMETER_EMU);
+            return 0;
+        }
+
+        if (attrib_list && (*attrib_list != EGL_NONE_EMU)) {
+            egl_push_error(sys, EGL_BAD_ATTRIBUTE_EMU);
+            return 0;
+        }
+
+        const epoc::surface_id *id = eka2l1::ptr<epoc::surface_id>(source).get(sys->get_kernel_system()->crr_process());
+        window_server *winserv = sys->get_dispatcher()->winserv_;
+        std::shared_ptr<epoc::window_surface> surface = (id && winserv) ? winserv->surfaces().find(*id) : nullptr;
+        if (!surface) {
+            egl_push_error(sys, EGL_BAD_PARAMETER_EMU);
+            return 0;
+        }
+
+        auto endpoint = std::make_unique<dispatch::egl_endpoint>();
+        endpoint->surface_ = std::move(surface);
+        return sys->get_dispatcher()->get_egl_controller().add_endpoint(std::move(endpoint));
+    }
+
+    BRIDGE_FUNC_LIBRARY(egl_boolean, egl_destroy_endpoint_nok_emu, egl_display display, address endpoint) {
+        dispatch::egl_endpoint *target = egl_lookup_endpoint(sys, endpoint);
+        if (!target) {
+            return EGL_FALSE;
+        }
+
+        kernel_system *kern = sys->get_kernel_system();
+        if (!target->notify_.empty() && kern->is_thread_alive(target->notify_.requester)) {
+            target->notify_.complete(epoc::error_cancel);
+        }
+
+        sys->get_dispatcher()->get_egl_controller().remove_endpoint(endpoint);
+        return EGL_TRUE;
+    }
+
+    BRIDGE_FUNC_LIBRARY(std::int32_t, egl_get_endpoint_attrib_nok_emu, egl_display display, address endpoint, std::int32_t attrib) {
+        dispatch::egl_endpoint *target = egl_lookup_endpoint(sys, endpoint);
+        if (!target) {
+            return 0;
+        }
+
+        switch (attrib) {
+        case EGL_ENDPOINT_READY_NOK_EMU:
+            return target->surface_->revision() > target->acquired_revision_;
+
+        case EGL_DELAY_NOK_EMU:
+            return target->delay_;
+
+        default:
+            break;
+        }
+
+        egl_push_error(sys, EGL_BAD_ATTRIBUTE_EMU);
+        return 0;
+    }
+
+    BRIDGE_FUNC_LIBRARY(egl_boolean, egl_set_endpoint_attrib_nok_emu, egl_display display, address endpoint, std::int32_t attrib, std::int32_t value) {
+        dispatch::egl_endpoint *target = egl_lookup_endpoint(sys, endpoint);
+        if (!target) {
+            return EGL_FALSE;
+        }
+
+        if (attrib != EGL_DELAY_NOK_EMU) {
+            egl_push_error(sys, EGL_BAD_ATTRIBUTE_EMU);
+            return EGL_FALSE;
+        }
+
+        target->delay_ = value;
+        return EGL_TRUE;
+    }
+
+    BRIDGE_FUNC_LIBRARY(egl_boolean, egl_endpoint_begin_streaming_nok_emu, egl_display display, address endpoint) {
+        dispatch::egl_endpoint *target = egl_lookup_endpoint(sys, endpoint);
+        if (!target) {
+            return EGL_FALSE;
+        }
+
+        target->streaming_ = true;
+        return EGL_TRUE;
+    }
+
+    BRIDGE_FUNC_LIBRARY(egl_boolean, egl_endpoint_end_streaming_nok_emu, egl_display display, address endpoint) {
+        dispatch::egl_endpoint *target = egl_lookup_endpoint(sys, endpoint);
+        if (!target) {
+            return EGL_FALSE;
+        }
+
+        target->streaming_ = false;
+        return EGL_TRUE;
+    }
+
+    BRIDGE_FUNC_LIBRARY(address, egl_acquire_image_nok_emu, egl_display display, address endpoint) {
+        dispatch::egl_endpoint *target = egl_lookup_endpoint(sys, endpoint);
+        if (!target) {
+            return 0;
+        }
+
+        drivers::graphics_driver *drv = sys->get_graphics_driver();
+        dispatch::egl_controller &controller = sys->get_dispatcher()->get_egl_controller();
+        egl_context *crr = controller.current_context(sys->get_kernel_system()->crr_thread()->unique_id());
+        if (crr) {
+            crr->flush_to_driver(controller, drv);
+        }
+
+        drivers::graphics_command_builder builder;
+        const drivers::handle source = target->surface_->prepare(drv, builder);
+        const eka2l1::vec2 size = target->surface_->size();
+
+        auto image = std::make_shared<dispatch::egl_image>();
+        image->driver_ = drv;
+        image->size_ = size;
+        image->bitmap_ = ((size.x > 0) && (size.y > 0)) ? drivers::create_bitmap(drv, size, 32) : 0;
+        if (!image->bitmap_) {
+            egl_push_error(sys, EGL_BAD_ACCESS_EMU);
+            return 0;
+        }
+
+        // Window surfaces hold top-down pixels; images keep the bottom-up layout of EGL surfaces.
+        builder.bind_bitmap(image->bitmap_);
+        builder.set_feature(drivers::graphics_feature::clipping, false);
+        builder.set_feature(drivers::graphics_feature::stencil_test, false);
+        builder.set_feature(drivers::graphics_feature::depth_test, false);
+        builder.set_feature(drivers::graphics_feature::blend, false);
+        builder.set_feature(drivers::graphics_feature::cull, false);
+        builder.set_color_mask(0xF);
+        if (source) {
+            builder.draw_bitmap(source, 0, eka2l1::rect({ 0, 0 }, size), eka2l1::rect({ 0, 0 }, size),
+                { 0, 0 }, 0.0f, drivers::bitmap_draw_flag_flip);
+        } else {
+            builder.set_brush_color_detail({ 0, 0, 0, 0 });
+            builder.clear({ 0, 0, 0, 0, 0, 0 }, drivers::draw_buffer_bit_color_buffer);
+        }
+        if (crr && crr->draw_surface_) {
+            builder.bind_bitmap(crr->draw_surface_->handle_, crr->read_surface_ ? crr->read_surface_->handle_ : crr->draw_surface_->handle_);
+        }
+
+        auto commands = builder.retrieve_command_list();
+        drv->submit_command_list(commands);
+
+        target->acquired_revision_ = target->surface_->revision();
+        return controller.add_image(std::move(image));
+    }
+
+    BRIDGE_FUNC_LIBRARY(egl_boolean, egl_release_image_nok_emu, egl_display display, address endpoint, address image, std::uint32_t api) {
+        if (!egl_lookup_endpoint(sys, endpoint)) {
+            return EGL_FALSE;
+        }
+
+        if (!sys->get_dispatcher()->get_egl_controller().remove_image(image)) {
+            egl_push_error(sys, EGL_BAD_PARAMETER_EMU);
+            return EGL_FALSE;
+        }
+
+        return EGL_TRUE;
+    }
+
+    BRIDGE_FUNC_LIBRARY(std::int32_t, egl_get_endpoint_dirty_area_nok_emu, egl_display display, address endpoint, std::int32_t *rects,
+        std::int32_t start_rect, std::int32_t max_rects, egl_boolean collapse) {
+        dispatch::egl_endpoint *target = egl_lookup_endpoint(sys, endpoint);
+        if (!target) {
+            return 0;
+        }
+
+        // Damage is not tracked, so the whole surface is reported as one dirty rectangle (x, y, w, h).
+        if (!rects) {
+            return 1;
+        }
+
+        if ((start_rect != 0) || (max_rects < 1)) {
+            return 0;
+        }
+
+        const eka2l1::vec2 size = target->surface_->size();
+        rects[0] = 0;
+        rects[1] = 0;
+        rects[2] = size.x;
+        rects[3] = size.y;
+        return 1;
+    }
+
+    BRIDGE_FUNC_LIBRARY(egl_boolean, egl_endpoint_request_notification_nok_emu, egl_display display, address endpoint, address sync) {
+        dispatch::egl_endpoint *target = egl_lookup_endpoint(sys, endpoint);
+        if (!target) {
+            return EGL_FALSE;
+        }
+
+        if (!target->notify_.empty()) {
+            egl_push_error(sys, EGL_BAD_ACCESS_EMU);
+            return EGL_FALSE;
+        }
+
+        eka2l1::ptr<epoc::request_status> status(sync);
+        target->notify_ = epoc::notify_info(status, sys->get_kernel_system()->crr_thread());
+        target->notify_.pending();
+
+        if (target->surface_->revision() > target->acquired_revision_) {
+            target->notify_.complete(epoc::error_none);
+            target->notify_ = epoc::notify_info();
+        }
+
+        return EGL_TRUE;
+    }
+
+    BRIDGE_FUNC_LIBRARY(egl_boolean, egl_endpoint_cancel_notification_nok_emu, egl_display display, address endpoint) {
+        dispatch::egl_endpoint *target = egl_lookup_endpoint(sys, endpoint);
+        if (!target) {
+            return EGL_FALSE;
+        }
+
+        if (!target->notify_.empty()) {
+            if (sys->get_kernel_system()->is_thread_alive(target->notify_.requester)) {
+                target->notify_.complete(epoc::error_cancel);
+            }
+            target->notify_ = epoc::notify_info();
+        }
+
+        return EGL_TRUE;
+    }
+
+    BRIDGE_FUNC_LIBRARY(egl_boolean, egl_destroy_image_khr_emu, egl_display display, address image) {
+        if (!sys->get_dispatcher()->get_egl_controller().remove_image(image)) {
+            egl_push_error(sys, EGL_BAD_PARAMETER_EMU);
+            return EGL_FALSE;
+        }
+
+        return EGL_TRUE;
     }
 
     BRIDGE_FUNC_LIBRARY(egl_boolean, egl_query_profiling_data_nok_emu, egl_display display,

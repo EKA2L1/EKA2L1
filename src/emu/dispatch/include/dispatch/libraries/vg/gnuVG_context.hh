@@ -52,6 +52,10 @@ namespace gnuVG {
 			VGImageFormat format;
 
 			int ref_count = 1;
+			// The color buffer belongs to someone else (an EGLImage) and never enters the pools.
+			bool external_color_buffer = false;
+			// The color buffer is a driver bitmap shared with an EGL pbuffer; it is destroyed, not pooled.
+			bool color_buffer_is_bitmap = false;
 		};
 
 		struct FrameBufferSubsetInfo {
@@ -92,8 +96,15 @@ namespace gnuVG {
 			GNUVG_SIMPLE_PIPELINE
 		};
 
+		// Handle table shared by every context created with the same share context.
+		struct ObjectNamespace {
+			std::map<VGHandle, std::shared_ptr<Object>> objects;
+			IDAllocator<VGHandle> idalloc{1};
+			std::vector<Context *> contexts;
+		};
+
 	protected:
-		std::map<VGHandle, std::shared_ptr<Object>> objects;
+		std::shared_ptr<ObjectNamespace> shared_objects;
 		std::vector<std::shared_ptr<Object>> cleanup_lists;
 
 		gnuVGPipeline active_pipeline;
@@ -117,7 +128,7 @@ namespace gnuVG {
 		float conversion_matrix_data[16]; // final_matrix stored in 4d GL friendly matrix
 		float surf2fill_matrix_data[16]; // surface2fill matrix stored in 4d GL friendly matrix
 		float surf2stroke_matrix_data[16]; // surface2stroke matrix stored in 4d GL friendly matrix
-		VGfloat pre_translation[2];
+		VGfloat pre_translation[2]{};
 
 		/* Bounding box for all paths rendered since
 		 * last reset of the bounding box
@@ -126,11 +137,11 @@ namespace gnuVG {
 		bool bounding_box_was_reset = true; // indicate that the bounding box is empty
 
 		/* Fonts and glyphs */
-		VGfloat glyph_origin[2];
+		VGfloat glyph_origin[2]{};
 
 		/* Stroke data */
 		std::vector<VGfloat> dash_pattern;
-		VGfloat stroke_width, stroke_dash_phase;
+		VGfloat stroke_width, stroke_dash_phase = 0.0f;
 		bool stroke_dash_phase_reset;
 		VGfloat miter_limit;
 		VGCapStyle cap_style;
@@ -152,7 +163,7 @@ namespace gnuVG {
 		FrameBuffer screen_buffer;
 		FrameBuffer mask;
 		FrameBuffer temporary_a, temporary_b;
-		VGint buffer_width, buffer_height;
+		VGint buffer_width = 0, buffer_height = 0;
 
 		// Temporary framebuffers
 		std::vector<FrameBuffer *> available_temporary_framebuffers;
@@ -184,7 +195,6 @@ namespace gnuVG {
 	protected: /* OpenGL specifics */
 		/* Internal OpenGL state */
 		Shader *active_shader;
-		IDAllocator<VGHandle> idalloc;
 
 		FrameBuffer* current_framebuffer = nullptr;
 		std::stack<FrameBuffer*> framebuffer_storage;
@@ -199,8 +209,12 @@ namespace gnuVG {
 		void sync_blend_mode();
 
 	public:
-		Context();
+		explicit Context(std::shared_ptr<ObjectNamespace> share_namespace = nullptr);
 		~Context();
+
+		std::shared_ptr<ObjectNamespace> object_namespace() const {
+			return shared_objects;
+		}
 
 		eka2l1::dispatch::egl_context_type context_type() const override {
 			return eka2l1::dispatch::EGL_VG_CONTEXT;
@@ -213,7 +227,7 @@ namespace gnuVG {
         void on_draw_surface_resized(eka2l1::drivers::graphics_driver *driver) override;
         void init_context_state() override;
         void snapshot_state(eka2l1::kernel::state_archive &ar) override;
-        std::vector<eka2l1::drivers::handle *> snapshot_textures() override;
+        std::vector<eka2l1::dispatch::egl_texture_slot> snapshot_textures() override;
         void on_restored(eka2l1::dispatch::egl_controller &controller, eka2l1::drivers::graphics_driver *driver) override;
         void snapshot_framebuffer(eka2l1::kernel::state_archive &ar, FrameBuffer &framebuffer);
         bool is_registered(Object *object);
@@ -244,6 +258,7 @@ namespace gnuVG {
 						bool do_glyph = false, bool paint_alpha = false);
 		void prepare_framebuffer_matrix(const FrameBuffer* frbuf, const FrameBufferSubsetInfo *subset_info, MatrixMode matrix_mode);
 		void select_conversion_matrix(MatrixMode conversion_matrix);
+		void set_scissor_rects(const std::vector<VGfloat> &values);
 		void use_pipeline(const GraphicState &state, gnuVGPipeline new_pipeline, VGPaintMode new_mode, int extra_shader_caps = 0);
 		void reset_pre_translation();
 		void use_glyph_origin_as_pre_translation(VGfloat specific_glyph_origin[2]);
@@ -371,9 +386,9 @@ namespace gnuVG {
 		template<class T, class ... Args>
 		std::shared_ptr<T> create(Args && ... args) {
 			std::shared_ptr<T> ptr = std::make_shared<T>(this, args...);
-			VGHandle id = idalloc.get_id();
+			VGHandle id = shared_objects->idalloc.get_id();
 
-			objects[ptr->allocate_and_mark_properly_created(id)] = ptr;
+			shared_objects->objects[ptr->allocate_and_mark_properly_created(id)] = ptr;
 			return ptr;
 		}
 

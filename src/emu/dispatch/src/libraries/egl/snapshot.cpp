@@ -266,9 +266,14 @@ namespace eka2l1::dispatch {
         }
 
         for (const auto &context : contexts_) {
-            for (const drivers::handle copy : context.texture_copies_) {
-                if (copy) {
-                    builder.destroy(copy);
+            for (const drivers::object_copy &copy : context.texture_copies_) {
+                if (!copy.dest_) {
+                    continue;
+                }
+                if (copy.kind_ == drivers::object_copy::kind_bitmap) {
+                    builder.destroy_bitmap(copy.dest_);
+                } else {
+                    builder.destroy(copy.dest_);
                 }
             }
         }
@@ -327,6 +332,11 @@ namespace eka2l1::dispatch {
         snapshot->active_context_ = active_context_;
         snapshot->error_map_ = error_map_;
         snapshot->egl_error_map_ = egl_error_map_;
+        snapshot->images_ = images_;
+
+        for (const auto &[handle, endpoint] : endpoints_) {
+            snapshot->endpoints_.emplace(handle, *endpoint);
+        }
 
         // The batch points into the entries
         snapshot->contexts_.reserve(contexts_.entries().size());
@@ -348,12 +358,14 @@ namespace eka2l1::dispatch {
 
             context->snapshot_state(entry.state_);
 
-            const std::vector<drivers::handle *> textures = context->snapshot_textures();
+            const std::vector<egl_texture_slot> textures = context->snapshot_textures();
             entry.texture_copies_.resize(textures.size());
 
             for (std::size_t i = 0; i < textures.size(); i++) {
-                if (*textures[i]) {
-                    batch.add(drivers::object_copy::kind_texture, *textures[i], entry.texture_copies_[i]);
+                entry.texture_copies_[i] = { textures[i].kind_, *textures[i].handle_, 0 };
+
+                if (*textures[i].handle_) {
+                    batch.add(textures[i].kind_, *textures[i].handle_, entry.texture_copies_[i].dest_);
                 }
             }
         }
@@ -417,11 +429,11 @@ namespace eka2l1::dispatch {
                 entry.state_.start_loading();
                 entry.context_->snapshot_state(entry.state_);
 
-                const std::vector<drivers::handle *> textures = entry.context_->snapshot_textures();
+                const std::vector<egl_texture_slot> textures = entry.context_->snapshot_textures();
 
                 for (std::size_t i = 0; i < entry.texture_copies_.size(); i++) {
-                    if (entry.texture_copies_[i]) {
-                        batch.add(drivers::object_copy::kind_texture, entry.texture_copies_[i], *textures[i]);
+                    if (entry.texture_copies_[i].dest_) {
+                        batch.add(entry.texture_copies_[i].kind_, entry.texture_copies_[i].dest_, *textures[i].handle_);
                     }
                 }
 
@@ -474,6 +486,12 @@ namespace eka2l1::dispatch {
         active_context_ = snapshot.active_context_;
         error_map_ = snapshot.error_map_;
         egl_error_map_ = snapshot.egl_error_map_;
+        images_ = snapshot.images_;
+
+        endpoints_.clear();
+        for (const auto &[handle, endpoint] : snapshot.endpoints_) {
+            endpoints_.emplace(handle, std::make_unique<egl_endpoint>(endpoint));
+        }
 
         for (auto &entry : snapshot.contexts_) {
             if (as_es_context(entry.context_)) {

@@ -23,6 +23,7 @@
 #include <services/window/screen.h>
 
 #include <map>
+#include <set>
 #include <vector>
 
 using namespace eka2l1;
@@ -46,6 +47,7 @@ namespace {
 
     public:
         std::map<drivers::handle, std::string> contents;
+        std::set<drivers::handle> bitmaps;
         unsigned completions = 0;
         std::size_t live_at_completion = 0;
         bool fail_copies = false;
@@ -66,12 +68,17 @@ namespace {
         bool query_extension_value(drivers::graphics_driver_extension_query, void *) override { return false; }
 
         bool copy(drivers::object_copy &request) {
-            if (fail_copies || !contents.count(request.source_)) {
+            const bool is_bitmap = (request.kind_ == drivers::object_copy::kind_bitmap);
+
+            if (fail_copies || !contents.count(request.source_) || (is_bitmap != (bitmaps.count(request.source_) != 0))) {
                 return false;
             }
 
             if (!request.dest_) {
                 request.dest_ = next_++;
+                if (is_bitmap) {
+                    bitmaps.insert(request.dest_);
+                }
             } else if (!contents.count(request.dest_)) {
                 invalid_use = true;
             }
@@ -88,6 +95,7 @@ namespace {
                 switch (cmd.opcode_) {
                 case drivers::graphics_driver_create_bitmap:
                     create(cmd.data_[2], "bitmap");
+                    bitmaps.insert(next_ - 1);
                     break;
 
                 case drivers::graphics_driver_create_buffer:
@@ -129,6 +137,7 @@ namespace {
                 case drivers::graphics_driver_destroy_object:
                 case drivers::graphics_driver_destroy_bitmap:
                     if (cmd.data_[0]) {
+                        invalid_use |= (bitmaps.erase(cmd.data_[0]) != 0) != (cmd.opcode_ == drivers::graphics_driver_destroy_bitmap);
                         invalid_use |= (contents.erase(cmd.data_[0]) != 1);
                     }
                     break;
@@ -463,6 +472,40 @@ TEST_CASE("EGL snapshots restore surface pixels", "[egl_snapshot]") {
     CHECK(rig.driver.contents[bitmap] == "frame");
 }
 
+TEST_CASE("EGL snapshots bring back endpoints and their images", "[egl_snapshot]") {
+    es2_rig rig;
+
+    auto image = std::make_shared<egl_image>();
+    image->driver_ = &rig.driver;
+    image->bitmap_ = drivers::create_bitmap(&rig.driver, { 8, 8 }, 32);
+    const drivers::handle bitmap = image->bitmap_;
+    const std::uint32_t image_handle = rig.controller.add_image(std::move(image));
+
+    auto endpoint = std::make_unique<egl_endpoint>();
+    endpoint->acquired_revision_ = 3;
+    endpoint->streaming_ = true;
+    const std::uint32_t endpoint_handle = rig.controller.add_endpoint(std::move(endpoint));
+
+    auto snapshot = rig.controller.capture_snapshot();
+    REQUIRE(snapshot);
+
+    rig.controller.get_endpoint(endpoint_handle)->acquired_revision_ = 4;
+    rig.controller.remove_endpoint(endpoint_handle);
+    REQUIRE(rig.controller.remove_image(image_handle));
+    CHECK(rig.driver.contents.count(bitmap));
+
+    REQUIRE(rig.controller.restore_snapshot(*snapshot));
+    REQUIRE(rig.controller.get_endpoint(endpoint_handle));
+    CHECK(rig.controller.get_endpoint(endpoint_handle)->acquired_revision_ == 3);
+    CHECK(rig.controller.get_endpoint(endpoint_handle)->streaming_);
+    REQUIRE(rig.controller.get_image(image_handle));
+    CHECK(rig.controller.get_image(image_handle)->bitmap_ == bitmap);
+
+    snapshot.reset();
+    REQUIRE(rig.controller.remove_image(image_handle));
+    CHECK_FALSE(rig.driver.contents.count(bitmap));
+}
+
 TEST_CASE("EGL snapshots refuse another set of contexts or surfaces", "[egl_snapshot]") {
     es2_rig rig;
     auto snapshot = rig.controller.capture_snapshot();
@@ -534,6 +577,42 @@ TEST_CASE("EGL snapshots bring back OpenVG images", "[egl_snapshot]") {
     rig.context->dereference(rig.state, child);
     rig.flush();
     CHECK(rig.content(kept) == "kept");
+    CHECK_FALSE(rig.driver.invalid_use);
+}
+
+TEST_CASE("EGL snapshots bring back OpenVG images that live in a bitmap", "[egl_snapshot]") {
+    vg_rig rig;
+
+    auto image = rig.add_image("texture");
+    auto *framebuffer = image->get_framebuffer();
+    const drivers::handle texture = framebuffer->color_buffer;
+    const drivers::handle bitmap = drivers::create_bitmap(&rig.driver, { 4, 4 }, 32);
+    framebuffer->color_buffer = bitmap;
+    framebuffer->color_buffer_is_bitmap = true;
+    rig.driver.contents[bitmap] = "shared";
+
+    // An EGLImage has pixels of its own, which nothing changes
+    const drivers::handle external = drivers::create_bitmap(&rig.driver, { 4, 4 }, 32);
+    rig.context->create<gnuVG::Image>(external, VG_sRGBA_8888, 4, 4, nullptr);
+
+    auto snapshot = rig.controller.capture_snapshot();
+    REQUIRE(snapshot);
+
+    rig.driver.contents[bitmap] = "later";
+    REQUIRE(rig.controller.restore_snapshot(*snapshot));
+    CHECK(framebuffer->color_buffer == bitmap);
+    CHECK(rig.driver.contents[bitmap] == "shared");
+
+    // A texture again since the snapshot
+    framebuffer->color_buffer = texture;
+    framebuffer->color_buffer_is_bitmap = false;
+    REQUIRE(rig.controller.restore_snapshot(*snapshot));
+    CHECK(framebuffer->color_buffer_is_bitmap);
+    CHECK(rig.driver.bitmaps.count(framebuffer->color_buffer));
+    CHECK(rig.content(image->get_handle()) == "shared");
+
+    snapshot.reset();
+    rig.flush();
     CHECK_FALSE(rig.driver.invalid_use);
 }
 

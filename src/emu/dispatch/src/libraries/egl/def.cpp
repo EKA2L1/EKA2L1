@@ -23,6 +23,7 @@
 #include <services/window/classes/winuser.h>
 
 #include <common/log.h>
+#include <kernel/kernel.h>
 
 namespace eka2l1::dispatch {
     static const std::uint32_t RED_SIZE_CONFIG_LOOKUP_TABLE[4] = { 0, 5, 8, 8 };
@@ -110,6 +111,12 @@ namespace eka2l1::dispatch {
         }
     }
 
+    void egl_surface::release_bitmap(drivers::graphics_command_builder &builder) {
+        if (!client_buffer_) {
+            builder.destroy_bitmap(handle_);
+        }
+    }
+
     void egl_surface::scale_and_bind(egl_context *context, drivers::graphics_driver *drv) {
         scale(context, drv);
         context->cmd_builder_.bind_bitmap(handle_);
@@ -138,7 +145,7 @@ namespace eka2l1::dispatch {
 
         for (auto &surface: dsurfaces_) {
             if (surface) {
-                cmd_builder.destroy_bitmap(surface->handle_);
+                surface->release_bitmap(cmd_builder);
             }
         }
 
@@ -149,6 +156,8 @@ namespace eka2l1::dispatch {
 
         contexts_.clear();
         dsurfaces_.clear();
+        endpoints_.clear();
+        images_.clear();
     }
 
     egl_controller::~egl_controller() {
@@ -173,7 +182,7 @@ namespace eka2l1::dispatch {
                 ite->second->read_surface_->bounded_context_ = nullptr;
             }
             if (ite->second->draw_surface_ && ite->second->draw_surface_->dead_pending_) {
-                ite->second->cmd_builder_.destroy_bitmap(ite->second->draw_surface_->handle_);
+                ite->second->draw_surface_->release_bitmap(ite->second->cmd_builder_);
 
                 for (auto &var: dsurfaces_) {
                     if (var.get() == ite->second->draw_surface_) {
@@ -184,7 +193,7 @@ namespace eka2l1::dispatch {
             }
 
             if ((ite->second->draw_surface_ != ite->second->read_surface_) && ite->second->read_surface_ && ite->second->read_surface_->dead_pending_) {
-                ite->second->cmd_builder_.destroy_bitmap(ite->second->read_surface_->handle_);
+                ite->second->read_surface_->release_bitmap(ite->second->cmd_builder_);
 
                 for (auto &var: dsurfaces_) {
                     if (var.get() == ite->second->read_surface_) {
@@ -275,7 +284,7 @@ namespace eka2l1::dispatch {
             if (can_del_imm) {
                 if ((*inst)->handle_) {
                     drivers::graphics_command_builder builder;
-                    builder.destroy_bitmap((*inst)->handle_);
+                    (*inst)->release_bitmap(builder);
 
                     drivers::command_list retrieved = builder.retrieve_command_list();
                     driver_->submit_command_list(retrieved);
@@ -293,6 +302,57 @@ namespace eka2l1::dispatch {
                 break;
             }
         }
+    }
+
+    egl_image::~egl_image() {
+        if (bitmap_ && driver_) {
+            drivers::graphics_command_builder builder;
+            builder.destroy_bitmap(bitmap_);
+            drivers::command_list retrieved = builder.retrieve_command_list();
+            driver_->submit_command_list(retrieved);
+        }
+    }
+
+    std::uint32_t egl_controller::add_endpoint(std::unique_ptr<egl_endpoint> endpoint) {
+        const std::uint32_t handle = next_endpoint_handle_++;
+        endpoints_.emplace(handle, std::move(endpoint));
+        return handle;
+    }
+
+    egl_endpoint *egl_controller::get_endpoint(const std::uint32_t handle) {
+        auto ite = endpoints_.find(handle);
+        return (ite == endpoints_.end()) ? nullptr : ite->second.get();
+    }
+
+    void egl_controller::remove_endpoint(const std::uint32_t handle) {
+        endpoints_.erase(handle);
+    }
+
+    void egl_controller::notify_endpoints(const epoc::window_surface *surface, kernel_system *kern) {
+        for (auto &[handle, endpoint]: endpoints_) {
+            if ((endpoint->surface_.get() != surface) || endpoint->notify_.empty()) {
+                continue;
+            }
+            if (kern->is_thread_alive(endpoint->notify_.requester)) {
+                endpoint->notify_.complete(epoc::error_none);
+            }
+            endpoint->notify_ = epoc::notify_info();
+        }
+    }
+
+    std::uint32_t egl_controller::add_image(std::shared_ptr<egl_image> image) {
+        const std::uint32_t handle = next_image_handle_++;
+        images_.emplace(handle, std::move(image));
+        return handle;
+    }
+
+    std::shared_ptr<egl_image> egl_controller::get_image(const std::uint32_t handle) {
+        auto ite = images_.find(handle);
+        return (ite == images_.end()) ? nullptr : ite->second;
+    }
+
+    bool egl_controller::remove_image(const std::uint32_t handle) {
+        return images_.erase(handle) != 0;
     }
 
     egl_surface *egl_controller::get_managed_surface(const std::uint32_t managed_handle) {

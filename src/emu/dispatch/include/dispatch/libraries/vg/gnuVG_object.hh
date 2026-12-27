@@ -79,6 +79,7 @@ namespace gnuVG {
 
 		virtual void snapshot_state(eka2l1::kernel::state_archive &ar) {}
 		virtual eka2l1::drivers::handle *snapshot_texture() { return nullptr; }
+		virtual bool snapshot_texture_is_bitmap() const { return false; }
 	};
 }
 

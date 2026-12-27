@@ -64,7 +64,8 @@ namespace eka2l1::dispatch {
         struct context_entry {
             egl_context *context_;
             kernel::state_archive state_;
-            std::vector<drivers::handle> texture_copies_;
+            // The destination holds the copy
+            std::vector<drivers::object_copy> texture_copies_;
         };
 
         struct surface_entry {
@@ -86,6 +87,10 @@ namespace eka2l1::dispatch {
         std::map<kernel::uid, std::uint32_t> error_map_;
         std::map<kernel::uid, std::uint32_t> egl_error_map_;
 
+        std::map<std::uint32_t, egl_endpoint> endpoints_;
+        // Images never change after their creation, so the snapshot shares them.
+        std::map<std::uint32_t, std::shared_ptr<egl_image>> images_;
+
     public:
         explicit egl_snapshot(drivers::graphics_driver *driver)
             : driver_(driver) {
@@ -99,6 +104,10 @@ namespace eka2l1::dispatch {
         // The driver is going away along with everything it holds
         void forget_driver() {
             driver_ = nullptr;
+
+            for (auto &[handle, image] : images_) {
+                image->driver_ = nullptr;
+            }
         }
     };
 }

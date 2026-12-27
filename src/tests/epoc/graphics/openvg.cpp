@@ -323,3 +323,65 @@ TEST_CASE("OpenVG mask storage follows the drawing surface and preserves its tar
     const auto commands = context.cmd_builder_.retrieve_command_list();
     delete[] commands.base_;
 }
+
+TEST_CASE("OpenVG scissor rectangles are accepted as floats and skip empty ones", "[openvg]") {
+    struct scissor_context : public gnuVG::Context {
+        using gnuVG::Context::nr_active_scissors;
+        using gnuVG::Context::scissor_triangles;
+        using gnuVG::Context::scissor_vertices;
+    } context;
+
+    const VGfloat rects[] = { 0.0f, 0.0f, 0.0f, 5.0f, 10.9f, 20.5f, 30.2f, 40.0f };
+    context.vgSetfv(VG_SCISSOR_RECTS, 8, rects);
+
+    REQUIRE(context.nr_active_scissors == 1);
+    const std::vector<float> vertices(context.scissor_vertices, context.scissor_vertices + 8);
+    REQUIRE(vertices == std::vector<float>{ 10, 20, 40, 20, 40, 60, 10, 60 });
+    const std::vector<std::uint32_t> triangles(context.scissor_triangles, context.scissor_triangles + 6);
+    REQUIRE(triangles == std::vector<std::uint32_t>{ 0, 1, 2, 2, 3, 0 });
+}
+
+TEST_CASE("OpenVG scissor vectors must hold whole rectangles", "[openvg]") {
+    struct scissor_context : public gnuVG::Context {
+        using gnuVG::Context::nr_active_scissors;
+    } context;
+    const gnuVG::GraphicState state{};
+
+    const VGfloat floats[] = { 0.0f, 0.0f, 10.0f, 10.0f, 1.0f };
+    const VGint ints[] = { 0, 0, 10, 10, 1 };
+    context.vgSetfv(VG_SCISSOR_RECTS, 4, floats);
+
+    for (const VGint count : { -4, 3, 5 }) {
+        context.vgSetfv(VG_SCISSOR_RECTS, count, floats);
+        REQUIRE(context.get_error() == VG_ILLEGAL_ARGUMENT_ERROR);
+        context.vgSetiv(state, VG_SCISSOR_RECTS, count, ints);
+        REQUIRE(context.get_error() == VG_ILLEGAL_ARGUMENT_ERROR);
+        REQUIRE(context.nr_active_scissors == 1);
+    }
+
+    context.vgSetiv(state, VG_SCISSOR_RECTS, 0, nullptr);
+    REQUIRE(context.get_error() == VG_NO_ERROR);
+    REQUIRE(context.nr_active_scissors == 0);
+}
+
+TEST_CASE("OpenVG sets up the host state again when a surface is made current", "[openvg]") {
+    mask_test_driver driver;
+    gnuVG::Context context;
+    eka2l1::dispatch::egl_surface surface(nullptr, nullptr, { 360, 640 }, 99, eka2l1::dispatch::egl_config(0));
+    context.draw_surface_ = &surface;
+    context.on_surface_changed(&driver, nullptr, nullptr);
+    delete[] context.cmd_builder_.retrieve_command_list().base_;
+
+    context.on_surface_changed(&driver, &surface, &surface);
+    const auto commands = context.cmd_builder_.retrieve_command_list();
+
+    bool clipping_disabled = false;
+    for (std::size_t i = 0; i < commands.size_; i++) {
+        const auto &command = commands.base_[i];
+        clipping_disabled |= (command.opcode_ == eka2l1::drivers::graphics_driver_set_feature)
+            && (static_cast<std::uint32_t>(command.data_[0]) == static_cast<std::uint32_t>(eka2l1::drivers::graphics_feature::clipping))
+            && ((command.data_[0] >> 32) == 0);
+    }
+    delete[] commands.base_;
+    REQUIRE(clipping_disabled);
+}
