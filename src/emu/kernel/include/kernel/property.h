@@ -82,6 +82,13 @@ namespace eka2l1 {
 
             void define(service::property_type pt, uint32_t pre_allocated);
 
+            /**
+             * \brief Drop the value and complete the subscriptions with not found.
+             *
+             * The object itself stays, as references attached to it may outlive the definition.
+             */
+            void undefine();
+
             bool is_defined();
 
             /**

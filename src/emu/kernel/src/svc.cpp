@@ -2803,12 +2803,13 @@ namespace eka2l1::epoc {
             cage = static_cast<std::int32_t>(kern->crr_process()->get_sec_info().secure_id);
         }
 
-        property_ptr prop = kern->delete_prop(cage, key);
+        property_ptr prop = kern->get_prop(cage, key);
 
         if (!prop || !prop->is_defined()) {
             return epoc::error_not_found;
         }
 
+        prop->undefine();
         return epoc::error_none;
     }
 
@@ -3213,6 +3214,10 @@ namespace eka2l1::epoc {
             name_str = name.get(cur_pr)->to_std_string(cur_pr);
         } else {
             name_str = "";
+        }
+
+        if (!name_str.empty() && kern->get_by_name_and_type<kernel::msg_queue>(name_str, kernel::object_type::msg_queue, true)) {
+            return epoc::error_already_exists;
         }
 
         auto queue_ptr = kern->create_and_add<kernel::msg_queue>(static_cast<kernel::owner_type>(owner), name_str, length, size).first;
