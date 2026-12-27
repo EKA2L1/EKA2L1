@@ -117,6 +117,9 @@ namespace eka2l1::drivers {
         std::mutex mut_;
         std::condition_variable cond_;
 
+        // Set when run() has returned, so no command is being executed and none will be. Guarded by mut_.
+        bool stopped_ = false;
+
         virtual ~driver() {}
         virtual void run() = 0;
         virtual void abort() = 0;
