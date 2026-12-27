@@ -28,6 +28,7 @@
 #include <common/time.h>
 #include <ctime>
 #include <cstdlib>
+#include <mutex>
 #include <string>
 
 #if EKA2L1_PLATFORM(WIN32)
@@ -167,19 +168,38 @@ namespace eka2l1::common {
 
     struct basic_teletimer_micro : public teletimer {
     private:
-        static constexpr std::uint64_t FROZEN_FLAG = 1ULL << 63;
-
-        // Start time while running, elapsed time plus FROZEN_FLAG while stopped. One word, so
-        // readers on other threads never see half of a stop or resume.
-        std::atomic<std::uint64_t> state_;
+        // While running, the clock reads virtual_base_ + (host now - host_base_) * speed_; while stopped,
+        // virtual_base_. A speed change re-anchors both bases at the current reading, so the time never
+        // jumps or goes back. The lock keeps readers on other threads from seeing half of a change.
+        std::uint64_t host_base_;
+        std::uint64_t virtual_base_;
         std::uint64_t stopped_at_;
+        bool stopped_;
+        double speed_;
 
         std::uint32_t target_freq_;
+        mutable std::mutex lock_;
+
+        std::uint64_t read_locked(const std::uint64_t host_now) const {
+            if (stopped_) {
+                return virtual_base_;
+            }
+
+            const std::uint64_t elapsed = host_now - host_base_;
+            if (speed_ == 1.0) {
+                return virtual_base_ + elapsed;
+            }
+
+            return virtual_base_ + static_cast<std::uint64_t>(static_cast<double>(elapsed) * speed_);
+        }
 
     public:
         explicit basic_teletimer_micro(const std::uint32_t freq)
-            : state_(FROZEN_FLAG)
+            : host_base_(0)
+            , virtual_base_(0)
             , stopped_at_(0)
+            , stopped_(true)
+            , speed_(1.0)
             , target_freq_(freq) {
         }
 
@@ -187,35 +207,41 @@ namespace eka2l1::common {
         }
 
         void start() override {
-            state_ = get_current_utc_time_in_microseconds_since_epoch();
+            const std::lock_guard<std::mutex> guard(lock_);
+            host_base_ = get_current_utc_time_in_microseconds_since_epoch();
+            virtual_base_ = 0;
+            stopped_ = false;
         }
 
         void stop() override {
-            const std::uint64_t current = state_;
-            if (current & FROZEN_FLAG) {
+            const std::lock_guard<std::mutex> guard(lock_);
+            if (stopped_) {
                 return;
             }
 
             stopped_at_ = get_current_utc_time_in_microseconds_since_epoch();
-            state_ = (stopped_at_ - current) | FROZEN_FLAG;
+            virtual_base_ = read_locked(stopped_at_);
+            stopped_ = true;
         }
 
         std::uint64_t resume() override {
-            const std::uint64_t current = state_;
-            if (!(current & FROZEN_FLAG)) {
+            const std::lock_guard<std::mutex> guard(lock_);
+            if (!stopped_) {
                 return 0;
             }
 
             const std::uint64_t now = get_current_utc_time_in_microseconds_since_epoch();
-            state_ = now - (current & ~FROZEN_FLAG);
+            host_base_ = now;
+            stopped_ = false;
 
             // The host clock may have been set back meanwhile
             return (now > stopped_at_) ? (now - stopped_at_) : 0;
         }
 
         void set_frozen_microseconds(const std::uint64_t us) override {
-            if (state_ & FROZEN_FLAG) {
-                state_ = us | FROZEN_FLAG;
+            const std::lock_guard<std::mutex> guard(lock_);
+            if (stopped_) {
+                virtual_base_ = us;
             }
         }
 
@@ -224,17 +250,29 @@ namespace eka2l1::common {
             return true;
         }
 
+        void set_speed(const double speed) override {
+            const std::lock_guard<std::mutex> guard(lock_);
+            if (!stopped_) {
+                const std::uint64_t host_now = get_current_utc_time_in_microseconds_since_epoch();
+                virtual_base_ = read_locked(host_now);
+                host_base_ = host_now;
+            }
+
+            speed_ = speed;
+        }
+
+        double get_speed() const override {
+            const std::lock_guard<std::mutex> guard(lock_);
+            return speed_;
+        }
+
         std::uint64_t ticks() override {
             return multiply_and_divide_qwords(microseconds(), target_freq_, 1000000);
         }
 
         std::uint64_t microseconds() override {
-            const std::uint64_t current = state_;
-            if (current & FROZEN_FLAG) {
-                return current & ~FROZEN_FLAG;
-            }
-
-            return get_current_utc_time_in_microseconds_since_epoch() - current;
+            const std::lock_guard<std::mutex> guard(lock_);
+            return read_locked(get_current_utc_time_in_microseconds_since_epoch());
         }
 
         std::uint64_t nanoseconds() override {
