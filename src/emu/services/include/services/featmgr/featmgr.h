@@ -21,6 +21,7 @@
 #include <common/common.h>
 #include <kernel/server.h>
 
+#include <set>
 #include <vector>
 
 namespace eka2l1 {
@@ -52,12 +53,15 @@ namespace eka2l1 {
 
     class featmgr_server : public service::server {
         std::vector<epoc::uid> enable_features;
+        std::set<epoc::uid> disable_features;
         std::vector<featmgr_config_range> enable_feature_ranges;
 
         bool config_loaded = false;
 
         // Load the feature manager config files.
         bool load_featmgr_configs(io_system *io);
+        void load_feature_data_files(io_system *io);
+        void load_features(system *sys);
         void feature_supported(service::ipc_context &ctx);
 
         void do_feature_scanning(system *sys);
