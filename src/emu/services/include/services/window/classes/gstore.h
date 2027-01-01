@@ -213,6 +213,9 @@ namespace eka2l1::epoc {
 
         void add_command(gdi_store_command &cmd);
 
+        // Whether one unclipped, opaque command repaints the whole region.
+        bool repaints_region() const;
+
         // Destroy without giving the references back, for when their counts come from a snapshot.
         static void discard(std::unique_ptr<gdi_store_command_segment> &segment);
         static std::unique_ptr<gdi_store_command_segment> adopt(gdi_store_command_segment_data &&data);
@@ -229,15 +232,19 @@ namespace eka2l1::epoc {
         static constexpr std::uint32_t LIMIT_NON_REDRAW_SEGMENTS = 20;
         static constexpr std::int32_t KEEP_NON_REDRAW_SEGMENTS = 12;
         static constexpr std::uint64_t AGE_LIMIT_NONREDRAW_US = 1000000;
+        static constexpr std::size_t LIMIT_RETAINED_SEGMENTS = 16;
 
         explicit gdi_store_command_collection();
 
         gdi_store_command_segment *add_new_segment(const eka2l1::rect &draw_rect, const gdi_store_command_segment_type type_);
-        void promote_last_segment();
-        
+
         // Replaces the oldest segments with one that reproduces their pixels, or returns null.
         using segment_flattener = std::function<std::unique_ptr<gdi_store_command_segment>(
             const std::unique_ptr<gdi_store_command_segment> *segments, std::size_t count)>;
+
+        // A redraw replaces the older segments in its region. With a flattener, pixels it leaves
+        // undrawn are retained, and the store is merged once it holds too many segments.
+        void promote_last_segment(const segment_flattener &flatten = nullptr);
 
         // Returns true if this must cause an invalidation. With a flattener, expired segments and
         // everything older are merged instead of dropped.

@@ -1588,7 +1588,16 @@ namespace eka2l1::epoc {
     void redraw_msg_canvas::end_redraw(service::ipc_context &ctx, ws_cmd &cmd) {
         const eka2l1::rect redrawn_rect = redraw_rect_curr;
         redraw_rect_curr.make_empty();
-        redraw_segments_.promote_last_segment();
+        if (client->get_ws().no_redraw_storing_enabled()) {
+            // BeginRedraw/EndRedraw only validate and clip there. What the client leaves undrawn
+            // stays on screen; WSERV fills the background just for the exposures it starts itself.
+            redraw_segments_.promote_last_segment([this](const std::unique_ptr<gdi_store_command_segment> *segments,
+                const std::size_t count) {
+                return flatten_segments(segments, count);
+            });
+        } else {
+            redraw_segments_.promote_last_segment();
+        }
 
         if (!surface_ui_ && pending_segment_) {
             // The server recomposite replays this redraw from the store; keeping it queued too
