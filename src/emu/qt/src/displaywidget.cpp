@@ -54,6 +54,7 @@ display_widget::display_widget(QWidget *parent)
     , userdata_(nullptr)
 {
     setAttribute(Qt::WA_PaintOnScreen);
+    setAttribute(Qt::WA_DontCreateNativeAncestors);
     setAttribute(Qt::WA_NativeWindow);
     setAttribute(Qt::WA_AcceptTouchEvents);
 
