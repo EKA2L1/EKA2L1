@@ -79,6 +79,67 @@ namespace eka2l1::epoc {
         commands_.push_back(command);
     }
 
+    bool gdi_store_command_segment::repaints_region() const {
+        const auto covered_by = [this](const eka2l1::rect &area) {
+            return std::all_of(region_.rects_.begin(), region_.rects_.end(), [&](const eka2l1::rect &part) {
+                return area.contains(part);
+            });
+        };
+
+        bool clipped = false;
+        for (const gdi_store_command &command : commands_) {
+            switch (command.opcode_) {
+            case gdi_store_command_set_clip_rect_single:
+                clipped = !covered_by(command.get_data_struct_const<gdi_store_command_set_clip_rect_single_data>().clipping_rect_);
+                break;
+
+            case gdi_store_command_set_clip_rect_multiple:
+                clipped = true;
+                break;
+
+            case gdi_store_command_disable_clip:
+                clipped = false;
+                break;
+
+            case gdi_store_command_draw_rect:
+                if (!clipped && covered_by(command.get_data_struct_const<gdi_store_command_draw_rect_data>().rect_)) {
+                    return true;
+                }
+                break;
+
+            case gdi_store_command_draw_bitmap: {
+                const auto &data = command.get_data_struct_const<gdi_store_command_draw_bitmap_data>();
+                if (clipped || data.mask_fbs_bitmap_) {
+                    break;
+                }
+
+                const epoc::bitwise_bitmap *bitmap = (data.gdi_flags_ & GDI_STORE_COMMAND_MAIN_RAW)
+                    ? reinterpret_cast<const epoc::bitwise_bitmap *>(data.main_fbs_bitmap_)
+                    : reinterpret_cast<fbsbitmap *>(data.main_fbs_bitmap_)->final_clean()->bitmap_;
+
+                // Same size defaults as build_command_draw_bitmap
+                eka2l1::rect dest = data.dest_rect_;
+                if (dest.size.x == 0) {
+                    dest.size.x = data.source_rect_.size.x ? data.source_rect_.size.x : bitmap->header_.size_pixels.x;
+                }
+                if (dest.size.y == 0) {
+                    dest.size.y = data.source_rect_.size.y ? data.source_rect_.size.y : bitmap->header_.size_pixels.y;
+                }
+
+                if (covered_by(dest)) {
+                    return true;
+                }
+                break;
+            }
+
+            default:
+                break;
+            }
+        }
+
+        return false;
+    }
+
     gdi_store_command_collection::gdi_store_command_collection()
         : current_segment_(nullptr) {
     }
@@ -97,7 +158,7 @@ namespace eka2l1::epoc {
         return new_segment_ptr;
     }
 
-    void gdi_store_command_collection::promote_last_segment() {
+    void gdi_store_command_collection::promote_last_segment(const segment_flattener &flatten) {
         if (segments_.empty()) {
             return;
         }
@@ -105,6 +166,23 @@ namespace eka2l1::epoc {
         gdi_store_command_segment *lastest_segment = segments_.back().get();
         if (lastest_segment->type_ != gdi_store_command_segment_pending_redraw) {
             return;
+        }
+
+        if (flatten && !lastest_segment->repaints_region()) {
+            lastest_segment->type_ = gdi_store_command_segment_redraw;
+            if (segments_.size() <= LIMIT_RETAINED_SEGMENTS) {
+                return;
+            }
+
+            if (auto merged = flatten(segments_.data(), segments_.size())) {
+                segments_.clear();
+                segments_.push_back(std::move(merged));
+                current_segment_ = nullptr;
+                return;
+            }
+
+            // Could not merge: bound the store by dropping what this redraw replaces.
+            lastest_segment->type_ = gdi_store_command_segment_pending_redraw;
         }
 
         for (std::size_t i = 0; i < lastest_segment->region_.rects_.size(); i++) {

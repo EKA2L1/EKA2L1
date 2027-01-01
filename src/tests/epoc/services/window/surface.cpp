@@ -805,6 +805,113 @@ TEST_CASE("Expiring no-redraw segments merges everything older instead of droppi
     }
 }
 
+TEST_CASE("A redraw retains the pixels it leaves undrawn on a window without redraw storing", "[gdi_store]") {
+    using epoc::gdi_store_command_collection;
+    const rect window({ 0, 0 }, { 4, 4 });
+
+    gdi_store_command_collection store;
+    std::size_t merged_count = 0;
+    const gdi_store_command_collection::segment_flattener flatten = [&](const std::unique_ptr<epoc::gdi_store_command_segment> *, const std::size_t count) {
+        merged_count = count;
+        auto result = std::make_unique<epoc::gdi_store_command_segment>();
+        result->type_ = epoc::gdi_store_command_segment_redraw;
+        result->region_.add_rect(window);
+        return result;
+    };
+
+    const auto clip_to = [](epoc::gdi_store_command_segment *segment, const rect &area) {
+        epoc::gdi_store_command command;
+        command.opcode_ = epoc::gdi_store_command_set_clip_rect_single;
+        command.get_data_struct<epoc::gdi_store_command_set_clip_rect_single_data>().clipping_rect_ = area;
+        segment->add_command(command);
+    };
+    const auto fill = [](epoc::gdi_store_command_segment *segment, const rect &area) {
+        epoc::gdi_store_command command;
+        command.opcode_ = epoc::gdi_store_command_draw_rect;
+        auto &data = command.get_data_struct<epoc::gdi_store_command_draw_rect_data>();
+        data.color_ = { 255, 255, 255, 255 };
+        data.rect_ = area;
+        segment->add_command(command);
+    };
+    epoc::bitwise_bitmap bitmap{};
+    epoc::bitwise_bitmap mask{};
+    const auto blit = [&](epoc::gdi_store_command_segment *segment, const vec2 &size, const bool masked) {
+        bitmap.header_.size_pixels = size;
+        epoc::gdi_store_command command;
+        command.opcode_ = epoc::gdi_store_command_draw_bitmap;
+        auto &data = command.get_data_struct<epoc::gdi_store_command_draw_bitmap_data>();
+        data = {};
+        data.main_fbs_bitmap_ = &bitmap;
+        data.mask_fbs_bitmap_ = masked ? &mask : nullptr;
+        data.gdi_flags_ = epoc::GDI_STORE_COMMAND_MAIN_RAW | epoc::GDI_STORE_COMMAND_MASK_RAW;
+        segment->add_command(command);
+    };
+    const auto begin = [&] {
+        return store.add_new_segment(window, epoc::gdi_store_command_segment_pending_redraw);
+    };
+
+    fill(begin(), window);
+    store.promote_last_segment(flatten);
+    REQUIRE(store.get_segments().size() == 1);
+    const auto *background = store.get_segments().front().get();
+
+    SECTION("partial, clipped and masked drawing keeps what is beneath") {
+        auto *redraw = begin();
+        SECTION("partial fill") {
+            fill(redraw, rect({ 1, 1 }, { 2, 2 }));
+        }
+        SECTION("partial bitmap") {
+            blit(redraw, { 2, 2 }, false);
+        }
+        SECTION("clipped fill") {
+            clip_to(redraw, rect({ 1, 1 }, { 2, 2 }));
+            fill(redraw, window);
+        }
+        SECTION("masked bitmap") {
+            blit(redraw, { 4, 4 }, true);
+        }
+        SECTION("nothing at all") {
+        }
+        store.promote_last_segment(flatten);
+        REQUIRE(store.get_segments().size() == 2);
+        REQUIRE(store.get_segments().front().get() == background);
+        REQUIRE(redraw->type_ == epoc::gdi_store_command_segment_redraw);
+    }
+
+    SECTION("an opaque repaint of the whole region replaces older segments") {
+        auto *redraw = begin();
+        clip_to(redraw, window);
+        SECTION("fill") {
+            fill(redraw, window);
+        }
+        SECTION("bitmap") {
+            blit(redraw, { 4, 4 }, false);
+        }
+        store.promote_last_segment(flatten);
+        REQUIRE(store.get_segments().size() == 1);
+        REQUIRE(store.get_segments().front().get() == redraw);
+    }
+
+    SECTION("with redraw storing, a redraw always replaces older segments") {
+        auto *redraw = begin();
+        fill(redraw, rect({ 1, 1 }, { 2, 2 }));
+        store.promote_last_segment();
+        REQUIRE(store.get_segments().size() == 1);
+        REQUIRE(store.get_segments().front().get() == redraw);
+    }
+
+    SECTION("the store is merged past its limit") {
+        while (merged_count == 0) {
+            REQUIRE(store.get_segments().size() <= gdi_store_command_collection::LIMIT_RETAINED_SEGMENTS);
+            fill(begin(), rect({ 1, 1 }, { 2, 2 }));
+            store.promote_last_segment(flatten);
+        }
+        REQUIRE(merged_count == gdi_store_command_collection::LIMIT_RETAINED_SEGMENTS + 1);
+        REQUIRE(store.get_segments().size() == 1);
+        REQUIRE(store.get_current_segment() == nullptr);
+    }
+}
+
 TEST_CASE("Registered surface IDs survive lookup without retaining producers", "[window_surface]") {
     epoc::surface_registry registry;
     auto surface = std::make_shared<epoc::window_surface>();
