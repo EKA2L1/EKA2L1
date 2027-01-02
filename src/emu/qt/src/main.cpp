@@ -66,6 +66,10 @@ int main(int argc, char *argv[]) {
     prefer_selfcontained_media_backend();
 #endif
 
+    // Keep display_widget the only native child: on Wayland, every promoted
+    // sibling becomes its own subsurface and breaks the window layout.
+    QCoreApplication::setAttribute(Qt::AA_DontCreateNativeWidgetSiblings);
+
     QApplication a(argc, argv);
 
     QCoreApplication::setOrganizationName("EKA2L1");
