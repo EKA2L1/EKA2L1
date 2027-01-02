@@ -5,6 +5,7 @@ set(CORE_TEST_FILES
     ${CMAKE_CURRENT_SOURCE_DIR}/dispatch/medium_snapshot.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/dispatch/tone.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/drivers/command_list.cpp
+    ${CMAKE_CURRENT_SOURCE_DIR}/drivers/sync_command.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/drivers/audio.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/drivers/clip_writer.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/drivers/video.cpp

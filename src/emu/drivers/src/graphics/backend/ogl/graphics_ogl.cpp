@@ -2106,6 +2106,12 @@ namespace eka2l1::drivers {
 
             delete[] list->base_;
         }
+
+        {
+            std::lock_guard<std::mutex> lock(mut_);
+            stopped_ = true;
+        }
+        cond_.notify_all();
     }
 
     void ogl_graphics_driver::abort() {

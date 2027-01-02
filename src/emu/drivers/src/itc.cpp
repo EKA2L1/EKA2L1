@@ -41,9 +41,13 @@ namespace eka2l1::drivers {
 
         std::unique_lock<std::mutex> ulock(drv->mut_);
         drv->submit_command_list(cmd_list);
-        drv->cond_.wait(ulock, [&]() { return status != -100; });
 
-        return status;
+        // Once the driver is aborted (emulator quitting), the list may have been dropped or may never be
+        // dispatched, so nothing would ever set the status. Wait for run() to return rather than for the abort:
+        // it finishes the list it is executing, which writes to the status and to the buffers of the caller.
+        drv->cond_.wait(ulock, [&]() { return (status != -100) || drv->stopped_; });
+
+        return (status == -100) ? -1 : status;
     }
 
     static std::uint64_t make_data_copy(const void *source, const std::size_t size) {
@@ -239,7 +243,7 @@ namespace eka2l1::drivers {
         cmd.data_[3] = bpp;
         cmd.data_[4] = reinterpret_cast<std::uint64_t>(buffer_ptr);
 
-        return send_sync_command(driver, cmd);
+        return send_sync_command(driver, cmd) > 0;
     }
     
     void read_framebuffer(graphics_driver *driver, drivers::handle h, const eka2l1::vec2 pos, const eka2l1::vec2 size, drivers::texture_format format, drivers::texture_data_type dt, void *data_ptr) {
