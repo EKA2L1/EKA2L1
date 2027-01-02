@@ -23,6 +23,7 @@
 #include <common/path.h>
 #include <config/app_settings.h>
 #include <config/config.h>
+#include <services/applist/applist.h>
 #include <system/epoc.h>
 #include <vfs/vfs.h>
 
@@ -33,6 +34,8 @@ namespace {
     constexpr const char *FLAT_CARD_PATH = "systemassets//flatcard.zip";
     constexpr const char *NO_SYSTEM_CARD_PATH = "systemassets//nosystemcard.zip";
     constexpr const char *BACKUP_SYSTEM_CARD_PATH = "systemassets//backupsystemcard.zip";
+    constexpr const char *STUB_FOLDER_CARD_PATH = "systemassets//stubfoldercard.zip";
+    constexpr const char *TWO_GAMES_CARD_PATH = "systemassets//twogamescard.zip";
 
     struct card_mount_fixture {
         config::state conf;
@@ -103,4 +106,27 @@ TEST_CASE("mount_game_zip_refuses_an_archive_without_a_system_folder", "gamecard
     REQUIRE(fixture.sys->mount_game_zip(drive_e, drive_media::physical, eka2l1::host_path{NO_SYSTEM_CARD_PATH})
         == zip_mount_error_no_system_folder);
     REQUIRE(fixture.mounted_path().empty());
+}
+
+TEST_CASE("mounted_card_ignores_folders_with_no_application_that_loads", "gamecard") {
+    card_mount_fixture fixture(eka2l1::host_path{"gamecardcache_stubfolder/"});
+
+    // GAME is the game, STUB a cut application with the same UID, and DATA has no application.
+    REQUIRE(fixture.sys->mount_game_zip(drive_e, drive_media::physical, eka2l1::host_path{STUB_FOLDER_CARD_PATH})
+        == zip_mount_error_none);
+
+    apa_app_registry registry;
+    REQUIRE(fixture.sys->get_ngage_game_info_mounted(registry));
+    REQUIRE(registry.mandatory_info.uid == 0x101FFF01);
+    REQUIRE(registry.mandatory_info.app_path.to_std_string(nullptr) == u"E:\\system\\apps\\GAME\\GAME.app");
+}
+
+TEST_CASE("mounted_card_with_two_games_is_refused", "gamecard") {
+    card_mount_fixture fixture(eka2l1::host_path{"gamecardcache_twogames/"});
+
+    REQUIRE(fixture.sys->mount_game_zip(drive_e, drive_media::physical, eka2l1::host_path{TWO_GAMES_CARD_PATH})
+        == zip_mount_error_none);
+
+    apa_app_registry registry;
+    REQUIRE_FALSE(fixture.sys->get_ngage_game_info_mounted(registry));
 }
