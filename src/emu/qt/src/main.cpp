@@ -66,10 +66,8 @@ int main(int argc, char *argv[]) {
     prefer_selfcontained_media_backend();
 #endif
 
-    // display_widget is a native OpenGL child window. Without these attributes Qt
-    // promotes every ancestor and sibling widget to a native window as well; on
-    // Wayland that turns the menu/status bar/content into separate subsurfaces,
-    // which renders duplicate title bars and misplaces the menu.
+    // Keep display_widget the only native child: on Wayland, every promoted
+    // sibling becomes its own subsurface and breaks the window layout.
     QCoreApplication::setAttribute(Qt::AA_DontCreateNativeWidgetSiblings);
 
     QApplication a(argc, argv);
